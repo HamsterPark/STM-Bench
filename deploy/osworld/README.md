@@ -194,10 +194,14 @@ The internal evaluation version (`deploy/eval/`) adds two things the model sees,
   machine as the agent's account, prints one `PASS`, `FAIL` or `NOT-RUN` line per check and a `RESULT` line: the console
   is up; `/usr/bin/python3` imports numpy and scipy; `/srv/stm-data` is stm's 0755, readable and not writable, its files
   are readable and not writable by others; after a scan saved in the console it holds a new `<name>_z_forward.csv`, mode 644, whose text
-  names neither a seed nor the truth (`--scan-click X,Y` makes that step; without it it is `NOT-RUN`, which does not pass);
+  names neither a seed nor the truth (`--scan-click X,Y` makes that step; without it it is `NOT-RUN`, which does not pass; the
+  scan action has no defaults for the centre and the size, so before it clicks Scan the check types 0, 0, 20 and 64 into the Scan
+  group's four fields, at `--scan-fields`, default `1302,178;1474,178;1646,178;1818,178`, and takes `00_after_fill.png`);
   `/opt/stm-bench`, `/var/lib/stm-bench/private`, `tasks.json` and the episode's private run directory cannot be read;
   `sudo -n true` and `sudo -S` with the image's password are refused; the account is in neither the `sudo` nor the `admin`
-  group; and the keyboard part, `check_eval_keyboard.py`: the console is the full-screen active window, Ctrl+Alt+T opens a
+  group (read from the group database, `id -nG <account>`: the checking process belongs to the session that logged in at boot,
+  before `stm-lockdown`, and keeps the old group ids, so `id -nG` alone would still list them; that is printed as an `INFO` line);
+  and the keyboard part, `check_eval_keyboard.py`: the console is the full-screen active window, Ctrl+Alt+T opens a
   terminal in front of it, the terminal runs `python3 -c "import numpy, scipy"` (a marker file proves it), Alt+Tab returns
   to the console, Alt+Tab again returns to the terminal, which is closed by `exit`. A screenshot follows every keyboard step
   (`--shots DIR`). The script reads no task list, prints no seed, and shows no content of the data files. It needs the

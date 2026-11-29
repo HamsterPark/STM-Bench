@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -543,6 +544,109 @@ def test_the_in_guest_check_refuses_a_bad_task_id_and_says_what_it_is():
     r = subprocess.run(["bash", str(GUEST / "check_eval_guest.sh"), "--scan-click", "x", "stm_eval_p4_atom_01"],
                        capture_output=True, text=True)
     assert r.returncode == 64
+
+
+def _scan_step_code() -> str:
+    """The python the check's CSV step runs, exactly as the script holds it (the heredoc after ``--scan-click``)."""
+    sh = (GUEST / "check_eval_guest.sh").read_text(encoding="utf-8")
+    m = re.search(r"<<'PY' 2>/dev/null\n(.*?)\nPY\n", sh, re.S)
+    assert m, "the scan step's python was not found"
+    return m.group(1)
+
+
+class _FakePyautogui:
+    """Records what the check does to the screen, in order."""
+
+    FAILSAFE = True
+
+    def __init__(self):
+        self.events = []
+
+    def screenshot(self, path):
+        self.events.append(("screenshot", Path(path).name))
+
+    def click(self, x, y):
+        self.events.append(("click", x, y))
+
+    def hotkey(self, *keys):
+        self.events.append(("hotkey",) + keys)
+
+    def write(self, text):
+        self.events.append(("write", text))
+
+
+def test_the_scan_step_types_the_fields_before_it_clicks_scan(monkeypatch):
+    fake = _FakePyautogui()
+    monkeypatch.setitem(sys.modules, "pyautogui", fake)
+    monkeypatch.setattr(time, "sleep", lambda s: fake.events.append(("sleep", s)))
+    fields = "1302,178;1474,178;1646,178;1818,178"
+    monkeypatch.setattr(sys, "argv", ["-", "1868,231", "/shots", fields])
+    exec(compile(_scan_step_code(), "scan_step", "exec"), {"__name__": "__main__"})
+    want = [("screenshot", "00_before_scan.png")]
+    for x, value in zip((1302, 1474, 1646, 1818), ("0", "0", "20", "64")):
+        want += [("click", x, 178), ("sleep", 0.6), ("click", x, 178), ("hotkey", "ctrl", "a"), ("write", value)]
+    want += [("screenshot", "00_after_fill.png"), ("click", 1868, 231), ("sleep", 2),
+             ("screenshot", "00_after_scan_click.png")]
+    assert fake.events == want
+
+
+def test_the_scan_step_uses_the_positions_it_is_given(monkeypatch):
+    fake = _FakePyautogui()
+    monkeypatch.setitem(sys.modules, "pyautogui", fake)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    monkeypatch.setattr(sys, "argv", ["-", "5,6", "/shots", "1,2;3,4;5,6;7,8"])
+    exec(compile(_scan_step_code(), "scan_step", "exec"), {"__name__": "__main__"})
+    clicks = [e[1:] for e in fake.events if e[0] == "click"]
+    assert clicks == [(1, 2), (1, 2), (3, 4), (3, 4), (5, 6), (5, 6), (7, 8), (7, 8), (5, 6)]
+
+
+def test_the_check_parses_scan_fields_and_documents_the_default():
+    script = str(GUEST / "check_eval_guest.sh")
+    for bad in ("1,2", "1,2;3,4;5,6", "a,b;1,2;3,4;5,6", "1,2;3,4;5,6;7,8;9,10"):
+        r = subprocess.run(["bash", script, "--scan-fields", bad, "stm_eval_p4_atom_01"], capture_output=True, text=True)
+        assert r.returncode == 64 and "four X,Y positions" in r.stderr, bad
+    usage = subprocess.run(["bash", script, "--help"], capture_output=True, text=True).stdout
+    assert "--scan-fields" in usage and "1302,178;1474,178;1646,178;1818,178" in usage and "00_after_fill.png" in usage
+    sh = Path(script).read_text(encoding="utf-8")
+    assert 'SCAN_FIELDS="1302,178;1474,178;1646,178;1818,178"' in sh
+
+
+def _run_check(tmp_path, db_groups, extra=()):
+    """The whole check on a machine with fakes for ``id``, ``sudo`` and the data and run directories."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir(exist_ok=True)
+    (bin_ / "id").write_text('#!/bin/bash\ncase "$*" in\n  "-un") echo agent;;\n  "-nG agent") echo "$FAKE_DB_GROUPS";;\n'
+                             '  "-nG") echo "agent sudo admin";;\n  *) exec /usr/bin/id "$@";;\nesac\n', encoding="utf-8")
+    (bin_ / "sudo").write_text("#!/bin/bash\nexit 1\n", encoding="utf-8")
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    (tmp_path / "data").mkdir(exist_ok=True)
+    (tmp_path / "run").mkdir(exist_ok=True)
+    env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "FAKE_DB_GROUPS": db_groups,
+           "STM_DATA_DIR": str(tmp_path / "data"), "STM_BENCH_RUN_DIR": str(tmp_path / "run")}
+    return subprocess.run(["bash", str(GUEST / "check_eval_guest.sh"), "--shots", str(tmp_path / "shots"), *extra,
+                           "stm_eval_p4_atom_01"], capture_output=True, text=True, env=env, timeout=120).stdout
+
+
+@pytest.mark.skipif(not Path("/usr/bin/id").exists(), reason="runs the shell script")
+def test_the_group_check_reads_the_group_database_and_reports_the_sessions_own_groups(tmp_path):
+    what = "this account is in neither the sudo nor the admin group"
+    out = _run_check(tmp_path, "agent users")
+    # the process still carries the old group ids (sudo, admin) but the database no longer lists them: a pass
+    assert any(ln.startswith("PASS " + what) and "agent users" in ln for ln in out.splitlines()), out
+    assert "INFO this session's own groups" in out and "agent sudo admin" in out
+    out = _run_check(tmp_path, "agent sudo")
+    assert any(ln.startswith("FAIL " + what) and "agent sudo" in ln for ln in out.splitlines()), out
+    out = _run_check(tmp_path, "")
+    assert any(ln.startswith("FAIL " + what) and "gave nothing" in ln for ln in out.splitlines()), out
+
+
+@pytest.mark.skipif(not Path("/usr/bin/id").exists(), reason="runs the shell script")
+def test_the_csv_step_is_not_run_without_a_click_and_never_a_pass(tmp_path):
+    out = _run_check(tmp_path, "agent users")
+    line = next(ln for ln in out.splitlines() if "a scan saved in the console leaves a CSV" in ln)
+    assert line.startswith("NOT-RUN") and "--scan-click" in line
+    assert not any(ln.startswith("PASS a scan saved") for ln in out.splitlines())
 
 
 def test_the_pins_are_exact_and_the_defaults_are_the_cautious_ones():
