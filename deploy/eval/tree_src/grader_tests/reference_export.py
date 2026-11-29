@@ -22,8 +22,8 @@ import sys
 from pathlib import Path
 
 
-#: scenario id -> module of stmbench/reference; None: the reference solution does not exist yet (P1, P2)
-REFERENCE = {"P1_barth1990_au111": None, "P2_standing_waves_cu111": None, "P3_corral_cu111": "p3",
+#: scenario id -> module of stmbench/reference; None: the reference solution does not exist yet (none now)
+REFERENCE = {"P1_barth1990_au111": "p1", "P2_standing_waves_cu111": "p2", "P3_corral_cu111": "p3",
              "P3_corral_repair_cu111": "p3_repair", "P4_atom_positioning_cu111": "p4",
              "P5_sader_jarvis_qplus": "p5", "P7_pull_threshold_cu111": "p7"}
 
