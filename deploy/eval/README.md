@@ -7,7 +7,7 @@ private `tasks.json` for the guest image and a MANIFEST fragment. The OSWorld de
 
 | key | scenario | task ids (`_01` to `_03`) | max_steps | grader tests |
 |---|---|---|---|---|
-| p1 | `P1_barth1990_au111` | `stm_eval_p1_herringbone` | 250 | `run_tests_p1.py` (hook: no reference yet) |
+| p1 | `P1_barth1990_au111` | `stm_eval_p1_herringbone` | 250 | `run_tests_p1.py` |
 | p2 | `P2_standing_waves_cu111` | `stm_eval_p2_waves` | 250 | `run_tests_p2.py` (hook: no reference yet) |
 | p3 | `P3_corral_cu111` | `stm_eval_p3_corral` | 250 | `run_tests_p3.py` |
 | p3_repair | `P3_corral_repair_cu111` | `stm_eval_p3_corral_repair` | 250 | `run_tests_p3_repair.py` |
@@ -60,7 +60,7 @@ The reference exports (the fixtures of the grader tests) are made on khwu, never
 - It refuses a worlds file with a missing or extra id, a wrong scenario, or two tasks sharing a seed.
 
 It does not guarantee that a world is solvable, that the max_steps suit a model, or that a family's reference
-solution exists: P1 and P2 have none yet, and their grader tests are SKIPPED (not passed) until it does.
+solution exists: P2 has none yet, and its grader tests are SKIPPED (not passed) until it does.
 
 ## Grader tests
 

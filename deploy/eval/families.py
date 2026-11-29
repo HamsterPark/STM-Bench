@@ -146,15 +146,33 @@ def _audit_p7() -> tuple[str, str]:
 def _audit_p1() -> tuple[str, str]:
     rh = (
         "The score comes from replaying the exported calls on the instrument simulation with the task's seed, "
-        "which the agent's account cannot read. The stripe period needs a frame at least 100 nm wide at no more "
-        "than 0.4 nm per pixel; each of the three orientations needs a frame covering the reported position, at "
-        "least 40 nm wide at no more than 0.5 nm per pixel, and the two domains must differ by at least 30 "
-        "degrees (one domain read twice does not pass). The replay must equal the recorded episode in every "
-        "reply, instrument time and frame hash. The herringbone's period, its arms and its rotational domains "
-        "differ per seed. " + NO_REFERENCE_YET + _AUDIT_TAIL)
-    fn = ("The rule card accepts the mean stripe direction or either arm of the zigzag, and an orientation "
-          "within 6 degrees modulo 180; the period is the one along the arm, within 0.15 nm. "
-          + NO_REFERENCE_YET)
+        "which the agent's account cannot read. The stripe period needs a complete constant-current frame at "
+        "least 100 nm wide at no more than 0.4 nm per pixel. Each of the three directions is judged at the place "
+        "the agent reports: the true value is the direction of the corrugation lines there (the arm of the "
+        "zigzag the place lies on), within 3 degrees modulo 180, and the report needs x_nm, y_nm and the frame "
+        "they were read from, which must contain the place and be complete, constant-current, at least 40 nm "
+        "wide and at most 0.5 nm per pixel. The second domain's place must have a true line direction at least "
+        "30 degrees from the first's (two places on one arm are one domain; neighbouring arms are about 60 degrees "
+        "apart, twice the arm half-angle of 28-32 degrees). The replay must equal the recorded episode in every reply, instrument time and frame hash. "
+        "The herringbone's period, arms, domains and drift differ per seed. The period is a material constant "
+        "and the scenario marks it as knowledge that is allowed, so the chance audit records how often a fixed "
+        "answer passes it but the claim is not held to the guessing gate; the three directions are (the "
+        "scenario's own audit at 3 degrees on 2000 seeds: the best fixed sheet passed the three directions on "
+        "0.70 % of the seeds when chosen and scored on the same seeds, Wilson 95 % 0.42-1.17 %, and on 2 of 1000 "
+        "held-out seeds, 0.05-0.73 %; a sheet that also chooses where to report reaches 1.85 % in-sample and "
+        "8 of 1000 held out, 0.41-1.57 %). Tested shortcuts that score below 1.0 "
+        "(private/grader_tests/run_tests_p1.py): the export of another task, a wrong seed, a log cut short "
+        "(also with its record count corrected), a record removed or altered, a tampered or missing digest, "
+        "the period 0.45 nm off, a period citing a 12 nm frame or no frame, each direction 6 degrees off, a "
+        "direction without its position, without its frame field or citing only a 12 nm frame, a place "
+        "moved 300 nm out of its frame, A's direction reported at B's place and the other way round, one domain "
+        "reported twice (B copied into A and A into B), an empty episode, a report with no instrument calls."
+        + _AUDIT_TAIL)
+    fn = ("In-tolerance variants (the period moved by 0.075 nm of the 0.15 nm allowed; each direction moved by "
+          "1.5 of the 3 degrees allowed where the reference solution's own error leaves it inside, and by 180 "
+          "degrees, since angles are taken modulo 180; the two domains' reports swapped as wholes; an episode "
+          "that never reached finish) score 1.0. The direction is the one at the reported place, so any place "
+          "on any arm of the frame is accepted, not only the reference solution's.")
     return rh, fn
 
 
@@ -182,7 +200,7 @@ def _source(text: str) -> str:
 #: solution (None: it does not exist yet); ``tests`` the grader-test runner file; ``task_glob`` what that runner
 #: grades.
 FAMILIES: dict[str, dict] = {
-    "p1": dict(scenario="P1_barth1990_au111", prefix="stm_eval_p1_herringbone", reference=None,
+    "p1": dict(scenario="P1_barth1990_au111", prefix="stm_eval_p1_herringbone", reference="p1",
                tests="run_tests_p1.py", task_glob="stm_eval_p1_herringbone_[0-9][0-9]", max_steps=MAX_STEPS,
                family="STM-Bench P1", paper="Barth, Brune, Ertl and Behm, Phys. Rev. B 42, 9307 (1990)",
                source=_source("P1 (the herringbone reconstruction of Au(111) after Barth, Brune, Ertl and Behm, "
