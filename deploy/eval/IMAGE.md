@@ -22,15 +22,23 @@ a log that might name a seed, into a repository.
    repository secret, downloads the base image and runs **this** `build_image.sh`, then uploads the products to a **private**
    Hugging Face repository given as an input (never the delivered dataset or its pull requests: the workflow and
    `upload_products.py` refuse it). No artifact stays on GitHub, no public release, no public dataset. To use it, once the
-   freeze commit is fixed and the branch pushed to the fork (not done: nothing is pushed or triggered before the coordinator
-   says so):
+   freeze commit is fixed (nothing is pushed or triggered before the coordinator says so):
 
    ```bash
    gh secret set STM_EVAL_TASKS_JSON --repo HamsterPark/OSWorld-Science < <private tasks.json>
    gh secret set HF_EVAL_VM_TOKEN --repo HamsterPark/OSWorld-Science   # reads the token from the prompt
-   gh workflow run build-stm-eval.yml --repo HamsterPark/OSWorld-Science --ref eval-guest-check \
-       -f stm_commit=<40 hex> -f upload_repo=HamsterPark/stm-bench-eval-vm -f check_scope=all -f scan_click=<X,Y>
+   # then commit the build's parameters into the workflow file on the fork's build branch and push that branch:
+   #   stm_commit    = the BUILD commit, 40 hex digits (for batch 1: 6aa2b19dec92a1b8de8f88760346e5749a3ccbb1)
+   #   upload_repo, check_scope, scan_click (and expect_tasks, destination), as in the parameters of the first batch below
+   git push <fork remote> eval-guest-check
    ```
+
+   **The build is started by a push** to the fork's build branch, with the commit and the parameters written in the
+   workflow file itself; every push rebuilds (about 21 GB). `gh workflow run` (`workflow_dispatch`) can be used only once
+   the workflow file is on the repository's **default** branch, and the fork's `main` does not have it, so the dispatch
+   commands of the earlier drafts do not work there. `stm_commit` is always the build commit, never the commit of a tag
+   or of a later merge: the grading image's tag, `stmbench-grader:<its first 12 digits>`, and the `gt.json` of every task
+   name it, so a different commit would build an image the tree does not point to.
 
    The fork is public, so the workflow's logs are public: the script prints no seed, task list or world value, and the
    in-VM check prints only `PASS`/`FAIL`/`INFO` lines. Delete the secret when the build is done
@@ -129,7 +137,21 @@ by hand (`osci vm start --snapshot ubuntu_stm_eval --image <qcow2> --rebuild`, n
 in a terminal, take a screenshot, read the button's pixel position, and pass it as `--scan-click X,Y`. Without it that
 step is reported `NOT-RUN`, and a `NOT-RUN` is not a pass.
 
+Before it clicks Scan the check also types into the Scan group's four fields, because the scan action has no defaults for
+the centre and the size (clicking Scan alone is refused with "scan: center_x_nm is required" and no CSV comes). Each field
+is clicked, left 0.6 s, clicked again (a first click may only activate the window), selected with Ctrl+A and typed: centre x
+0, centre y 0, size 20 nm, pixels 64, a quick scan; `00_after_fill.png` shows the fields before the click on Scan. The
+positions are the check's `--scan-fields "X,Y;X,Y;X,Y;X,Y"` (centre x, centre y, size, pixels), by default
+**1302,178; 1474,178; 1646,178; 1818,178**, with the Scan button at **1868,231** (that one is `--scan-click`). They come from
+an offscreen render of the console under the guest's exact fonts (Ubuntu 22.04's fonts-ubuntu 0.83 and fonts-dejavu-core,
+1920x1080, 96 DPI, interface scale 1.0; the same in all seven scenarios), not from a screenshot of the guest, so check them
+once against a guest screenshot; in the real guest the layout runs 3 to 9 px lower further down the panel, which is still
+inside every control. `build_image.sh` passes `--scan-click` only; the fields use the default unless the check is run by hand.
+
 ## Outputs and their checksums
+
+Each build's screenshots and logs (`check/<task id>/`, `check.log`, `smoke.png`) go to the **private** repository under
+`debug/run-<run id>/`, never to an artifact of the public fork (its logs are public and an artifact would stay on GitHub).
 
 ```
 <out>/ubuntu_stm_eval.qcow2            + ubuntu_stm_eval.qcow2.sha256
@@ -311,8 +333,8 @@ The private `tasks.json` of this batch must hold exactly these nine entries (`--
 21). The in-VM check boots the built image once per task, so all nine `stm-start` calls are run (nine cold boots: 10 to 20
 minutes each in the worst case on a hosted runner, inside the workflow's 360-minute limit but the longest part of the run).
 
-**The dispatch, prepared and not run** (to be used after the user has made the private repository and its token, and after
-the coordinator has confirmed the push with the user; nothing is pushed or triggered before that):
+**The parameters, prepared and not run** (to be used after the user has made the private repository and its token, and
+after the coordinator has confirmed the push with the user; nothing is pushed or triggered before that):
 
 ```bash
 # 0. the user: a PRIVATE repository HamsterPark/stm-bench-eval-vm on Hugging Face (suggested name, to be confirmed),
@@ -320,18 +342,19 @@ the coordinator has confirmed the push with the user; nothing is pushed or trigg
 # 1. the secrets (the commands read the secret from a file or the prompt; none is passed on a command line)
 gh secret set STM_EVAL_TASKS_JSON --repo HamsterPark/OSWorld-Science < <private tasks.json of the 9 tasks>
 gh secret set HF_EVAL_VM_TOKEN    --repo HamsterPark/OSWorld-Science
-# 2. push the runner branch eval-guest-check to the fork, and the freeze commit of STM-Bench to HamsterPark/STM-Bench
-# 3. start it (inputs: stm_commit = the 40 hex digits of the freeze commit; expect_tasks has no default)
-gh workflow run build-stm-eval.yml --repo HamsterPark/OSWorld-Science --ref eval-guest-check \
-    -f stm_commit=<40 hex> -f expect_tasks=9 -f destination=hf -f upload_repo=HamsterPark/stm-bench-eval-vm \
-    -f check_scope=all-tasks -f scan_click=<X,Y>
-# 4. afterwards: gh secret delete STM_EVAL_TASKS_JSON --repo HamsterPark/OSWorld-Science
+# 2. write the parameters into the workflow file on the runner branch eval-guest-check, and push it to the fork:
+#      stm_commit   = 6aa2b19dec92a1b8de8f88760346e5749a3ccbb1   (the build commit of batch 1)
+#      expect_tasks = 9, destination = hf, upload_repo = HamsterPark/stm-bench-eval-vm
+#      check_scope  = all-tasks, scan_click = <X,Y>
+#    and push the freeze commit of STM-Bench to HamsterPark/STM-Bench first (the workflow checks it out)
+git push <fork remote> eval-guest-check        # this push starts the build
+# 3. afterwards: gh secret delete STM_EVAL_TASKS_JSON --repo HamsterPark/OSWorld-Science
 ```
 
 The secrets are `STM_EVAL_TASKS_JSON` and `HF_EVAL_VM_TOKEN` (for the Google Drive fallback instead:
 `GDRIVE_EVAL_CLIENT_ID`, `GDRIVE_EVAL_CLIENT_SECRET`, `GDRIVE_EVAL_TOKEN`, with `-f destination=gdrive -f gdrive_folder=<name>`).
-`scan_click` is read off a screenshot of the console first (see "Build"); without it the check's CSV step is `NOT-RUN`
-and the check does not pass.
+`scan_click` is the Scan button's position (see "Build": 1868,231 under the guest's fonts, to be confirmed on a guest
+screenshot); without it the check's CSV step is `NOT-RUN` and the check does not pass.
 
 ## The dataset tree goes to the same repository, by hand
 
@@ -346,12 +369,12 @@ write token for the repository. Not run:
 
 ```bash
 # one tarball of the exact tree that was validated, and its checksum
-tar -C output/internal-eval -cf tree9-6aa2b19.tar tree9-6aa2b19      # after the grader fixtures have been added to the tree
-sha256sum tree9-6aa2b19.tar > tree9-6aa2b19.tar.sha256
+tar -C output/internal-eval -cf output/internal-eval/tree9-6aa2b19.tar tree9-6aa2b19   # after the fixtures have been added
+(cd output/internal-eval && sha256sum tree9-6aa2b19.tar > tree9-6aa2b19.tar.sha256)
 # the user's fine-grained write token for HamsterPark/stm-bench-eval-vm, in the environment and not on the command line
 export HF_TOKEN=<token>
-hf upload HamsterPark/stm-bench-eval-vm tree9-6aa2b19.tar          tree/tree9-6aa2b19.tar          --repo-type dataset
-hf upload HamsterPark/stm-bench-eval-vm tree9-6aa2b19.tar.sha256   tree/tree9-6aa2b19.tar.sha256   --repo-type dataset
+hf upload HamsterPark/stm-bench-eval-vm output/internal-eval/tree9-6aa2b19.tar          tree/tree9-6aa2b19.tar          --repo-type dataset
+hf upload HamsterPark/stm-bench-eval-vm output/internal-eval/tree9-6aa2b19.tar.sha256   tree/tree9-6aa2b19.tar.sha256   --repo-type dataset
 ```
 
 The repository must be private (and the tree's sha256 is then given to the collaborators in their notes). Check that the
