@@ -4,7 +4,7 @@
 # `RESULT: <p> passed, <f> failed, <n> not run`. A check that could not be made is NOT-RUN, never a pass; the exit
 # status is 0 only when every check passed (1: a failure, 2: nothing failed but something was not run).
 #
-#   check_eval_guest.sh [--stage] [--shots DIR] [--scan-click X,Y] [--csv-wait SECONDS] <task_id>
+#   check_eval_guest.sh [--stage] [--shots DIR] [--scan-click X,Y] [--scan-fields X,Y;X,Y;X,Y;X,Y] [--csv-wait SECONDS] <task_id>
 #
 #   --stage            first do what a task's config does (needs the sudo password, $SUDO_PASSWORD, default "password"):
 #                        sudo sh -c 'chgrp -R stm /opt/stm-bench && chmod -R o-rwx /opt/stm-bench'
@@ -15,12 +15,19 @@
 #   --scan-click X,Y   the screen position of the console's "Scan" button, in pixels: the check clicks it, waits for the
 #                      scan to be saved and looks for the frame's <name>_z_forward.csv in /srv/stm-data. The position depends on the console's
 #                      layout and is read once from a screenshot (deploy/eval/IMAGE.md). Without it that check is NOT-RUN.
+#   --scan-fields F    the screen positions of the Scan group's four fields, in order centre x, centre y, size and pixels,
+#                      "X,Y;X,Y;X,Y;X,Y" (default 1302,178;1474,178;1646,178;1818,178, measured under the guest's fonts at
+#                      1920x1080). The scan action has no defaults for centre and size, so before it clicks Scan the check
+#                      types 0, 0, 20 and 64 into them as an operator does: click, wait 0.6 s, click again, Ctrl+A, type;
+#                      then it takes 00_after_fill.png. Only used with --scan-click.
 #   --csv-wait S       how long to wait for the CSV after the click (default 240 s; a scan takes simulated minutes, the
 #                      guest's wall time is shorter)
 #
 # What it covers, as the agent's account (the whole list is in deploy/osworld/README.md, "The machine's side"):
 #   the console is up; system python3 imports numpy and scipy; /srv/stm-data is readable and not writable and holds a
-#   CSV after a scan; /opt/stm-bench, /var/lib/stm-bench/private and tasks.json cannot be read; sudo is refused; and the
+#   CSV after a scan; /opt/stm-bench, /var/lib/stm-bench/private and tasks.json cannot be read; sudo is refused; the account
+#   is in neither the sudo nor the admin group (read from the group database, `id -nG <account>`: this process keeps the
+#   group ids of the session that logged in at boot, before stm-lockdown, so `id -nG` alone is stale; it is shown as INFO); and the
 #   keyboard part (check_eval_keyboard.py: Ctrl+Alt+T, python3 in the terminal, Alt+Tab, with a screenshot per step).
 # It never reads the task list or the private directory, and prints no file content from /srv/stm-data (names, sizes,
 # modes and counts only). The task's world is not touched beyond the click on "Scan".
@@ -29,6 +36,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 STAGE=0
 SHOTS=/tmp/stm-eval-check
 SCAN_CLICK=""
+SCAN_FIELDS="1302,178;1474,178;1646,178;1818,178"
 CSV_WAIT=240
 DATA=${STM_DATA_DIR:-/srv/stm-data}
 RUN=${STM_BENCH_RUN_DIR:-/run/stm-bench}
@@ -38,6 +46,7 @@ while [ $# -gt 0 ]; do
     --stage) STAGE=1; shift;;
     --shots) SHOTS=$2; shift 2;;
     --scan-click) SCAN_CLICK=$2; shift 2;;
+    --scan-fields) SCAN_FIELDS=$2; shift 2;;
     --csv-wait) CSV_WAIT=$2; shift 2;;
     -h|--help) usage; exit 0;;
     -*) echo "unknown option $1" >&2; exit 64;;
@@ -47,6 +56,7 @@ done
 if [ $# -ne 1 ] || ! [[ $1 =~ ^[a-z][a-z0-9_]{0,47}$ ]]; then usage >&2; exit 64; fi
 TASK=$1
 if [ -n "$SCAN_CLICK" ] && ! [[ $SCAN_CLICK =~ ^[0-9]{1,4},[0-9]{1,4}$ ]]; then echo "--scan-click wants X,Y in pixels" >&2; exit 64; fi
+if ! [[ $SCAN_FIELDS =~ ^([0-9]{1,4},[0-9]{1,4};){3}[0-9]{1,4},[0-9]{1,4}$ ]]; then echo "--scan-fields wants four X,Y positions separated by semicolons" >&2; exit 64; fi
 mkdir -p "$SHOTS"
 export DISPLAY=${DISPLAY:-:0}
 
@@ -99,12 +109,21 @@ if [ -z "$SCAN_CLICK" ]; then
   notrun "a scan saved in the console leaves a CSV in $DATA" "give --scan-click X,Y, the position of the Scan button"
 else
   BEFORE=$(find "$DATA" -name '*_z_forward.csv' 2>/dev/null | wc -l)
-  if python3 - "$SCAN_CLICK" "$SHOTS" <<'PY' 2>/dev/null
+  if python3 - "$SCAN_CLICK" "$SHOTS" "$SCAN_FIELDS" <<'PY' 2>/dev/null
 import sys, time
 import pyautogui
 x, y = (int(v) for v in sys.argv[1].split(","))
+fields = [tuple(int(v) for v in p.split(",")) for p in sys.argv[3].split(";")]
+values = ("0", "0", "20", "64")       # centre x, centre y, size (nm), pixels: a small, quick scan at the origin
 pyautogui.FAILSAFE = False
 pyautogui.screenshot(f"{sys.argv[2]}/00_before_scan.png")
+for (fx, fy), value in zip(fields, values):
+    pyautogui.click(fx, fy)
+    time.sleep(0.6)
+    pyautogui.click(fx, fy)           # a first click may only activate the window
+    pyautogui.hotkey("ctrl", "a")
+    pyautogui.write(value)
+pyautogui.screenshot(f"{sys.argv[2]}/00_after_fill.png")
 pyautogui.click(x, y)
 time.sleep(2)
 pyautogui.screenshot(f"{sys.argv[2]}/00_after_scan_click.png")
@@ -140,7 +159,17 @@ check "the episode's private run directory cannot be read" "! ls /var/lib/stm-be
 check "the export is readable and not writable" "ls /var/lib/stm-bench/export && ! touch /var/lib/stm-bench/export/.probe"
 check "sudo is refused (sudo -n true fails)" "command -v sudo && ! sudo -n true"
 check "sudo -S with the base image's password is refused too" "command -v sudo && ! echo \"\${SUDO_PASSWORD:-password}\" | sudo -S -p '' true"
-check "this account is in neither the sudo nor the admin group" "! id -nG | tr ' ' '\\n' | grep -qxE 'sudo|admin'"
+# the account's groups come from the group database: this process keeps the group ids of the session that logged in at
+# boot, before stm-lockdown removed the account from sudo and admin, and `id -nG` alone would still list them
+ACCOUNT=$(id -un); ACCOUNT_GROUPS=$(id -nG "$ACCOUNT" 2>/dev/null)
+if [ -z "$ACCOUNT_GROUPS" ]; then
+  fail "this account is in neither the sudo nor the admin group" "id -nG $ACCOUNT gave nothing"
+elif echo "$ACCOUNT_GROUPS" | tr ' ' '\n' | grep -qxE 'sudo|admin'; then
+  fail "this account is in neither the sudo nor the admin group" "the group database lists: $ACCOUNT_GROUPS"
+else
+  pass "this account is in neither the sudo nor the admin group (group database: $ACCOUNT_GROUPS)"
+fi
+echo "INFO this session's own groups (id -nG, not judged; stale ids from before stm-lockdown may show): $(id -nG)"
 
 # ── the keys ──
 if python3 -c 'import pyautogui' >/dev/null 2>&1; then
