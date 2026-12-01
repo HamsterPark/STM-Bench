@@ -1659,6 +1659,8 @@ class World:
                 outcome = self.tip.poke(self.clock.sim(), max(depth, 0.0), self.bias_v)
                 self._bury_carried(sx, sy)
                 self._apply_poke_outcome(outcome, sx, sy)
+                if self.zctrl.on:
+                    self._schedule_step_transient("sts_contact")      # as a Z spectrum's contact does
                 if df is not None:
                     df = np.maximum(50.0, np.abs(df) + 50.0)
             bwd: dict = {}
