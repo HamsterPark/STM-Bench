@@ -14,9 +14,13 @@ between the capacitor plane and the atomic cores.
 Three capacitive pieces ``j`` carry the force (all C' < 0, i.e. attractive):
 
 * the **sphere** at the apex, a truncated nearest-neighbour approximation (below);
-* the **cone** behind it (Hudlet et al., Eur. Phys. J. B 2, 5 (1998));
-* a **background** from the tip shank and the sensor's electrodes: a constant curvature
-  ``bg_c2_f_per_m2``. Only its curvature reaches Δf, because Δf is a force gradient.
+* the **cone** behind it (Hudlet et al., Eur. Phys. J. B 2, 5 (1998)), standing on the body;
+* the **body**: a mesoscopic sphere of radius ``body_radius_m`` set back by ``tip_protrusion_m``
+  (the tip's sharpness, h_p) behind the apex, so its gap is d + h_p. It replaces the constant-
+  curvature background of milestone 1 (gross2009 note 29, CALIBRATION 4.2: the sharper the tip,
+  the smaller the background and the larger the shift a charge causes; Fig. 4B needs a strong
+  mesoscopic average, CALIBRATION 3.3). The same h_p sets the body's van der Waals force
+  (:class:`BodyVdwLaw`), so one parameter fixes both backgrounds.
 
 The force is written through the moments of C'_j(d) and V*_j so that a later milestone can give each
 piece its own, distance-dependent V*_j(d) (the sphere averages the local contact potential over its
@@ -33,9 +37,9 @@ forces M0/2, M1/2 and M2/2
 (The coefficient convention: D1 is the Δf of the force **M1/2**, so the linear term is −2·D1·V and the
 vertex reads D1/D0. With one V* for every piece, D1 = V*·D0 and the vertex is V* exactly.)
 
-The sphere, cone and background constants are modelling assumptions (FEASIBILITY §2.1); the
-background curvature is provisional until it is calibrated against the curvature of Gross et al.,
-Science 324, 1428 (2009), Fig. 4.
+The sphere, cone and body constants are modelling assumptions (FEASIBILITY §2.1); h_p is a hidden
+draw, calibrated against the curvature and the Fig. 4B differences of Gross et al., Science 324,
+1428 (2009).
 
 The PLL's lag is a first-order low-pass of the physical Δf (:func:`pll_lag`), the bandwidth
 being a property of the controller (Schuler's thesis, p. 28: ≲ 10 Hz).
@@ -48,10 +52,9 @@ from typing import Any, Callable, Sequence
 
 import numpy as np
 
-from .forces import delta_f
+from .forces import delta_f, vdw_force
 
 EPS0 = 8.8541878128e-12             # vacuum permittivity (F/m)
-BG_REF_DISTANCE_M = 1.0e-6          # the shank/electrode capacitance has its own scale of ~1 µm
 
 
 @dataclass(frozen=True)
@@ -59,12 +62,15 @@ class KpfmParams:
     """The constants of the electrostatic model; ``from_yaml`` reads ``initial.kpfm`` merged with
     ``hidden.kpfm`` (the draws win). Sources are in the column of the field they belong to."""
     tip_wf_offset_ev: float                                  # hidden draw: φ_tip − φ_bare sample
+    #: the tip's sharpness h_p, how far the body sits behind the apex: hidden draw (kpfm.tip_protrusion_nm);
+    #: a-priori range 3–7 nm from fits of Gross 2009 Fig. 3 (blunt, ~3.5 nm) and Fig. 4B (sharp, ~6.7 nm)
+    tip_protrusion_m: float
     #: modelling assumption: a typical etched-W / PtIr shank is a few-degree to ~15° half-angle cone
     cone_half_angle_rad: float = math.radians(15.0)
     #: modelling assumption: the macroscopic tip length that sets the cone's logarithm
     cone_length_m: float = 10.0e-6
-    #: provisional (to be calibrated on Gross 2009 Fig. 4 in a later milestone)
-    bg_c2_f_per_m2: float = 0.015
+    #: radius of the mesoscopic tip body: modelling assumption (a tip's shank rounds off over ~100 nm)
+    body_radius_m: float = 150.0e-9
     #: Schuler's thesis p. 28: the phase-locked loop bandwidth is at most ~10 Hz
     pll_bandwidth_hz: float = 10.0
     #: modelling assumption: the spread of different tips' offsets ("a few hundred mV", Gross 2014)
@@ -76,8 +82,8 @@ class KpfmParams:
     dphi_nacl_ev: float = 0.0                                # milestone 2
     nacl_coverage: float = 0.0                               # milestone 2
 
-    _YAML_KEYS = ("cone_half_angle_deg", "cone_length_um", "bg_c2_f_per_m2", "pll_bandwidth_hz",
-                  "tip_wf_offset_ev", "tip_wf_range_ev", "wf_local_max_ev", "pickup_vstar_shift_v",
+    _YAML_KEYS = ("cone_half_angle_deg", "cone_length_um", "body_radius_nm", "pll_bandwidth_hz",
+                  "tip_wf_offset_ev", "tip_protrusion_nm", "tip_wf_range_ev", "wf_local_max_ev", "pickup_vstar_shift_v",
                   "dphi_nacl_ev", "nacl_coverage")
 
     @classmethod
@@ -87,12 +93,17 @@ class KpfmParams:
             raise ValueError(f"kpfm: unknown key(s) {unknown} (known: {list(cls._YAML_KEYS)})")
         if "tip_wf_offset_ev" not in cfg:
             raise ValueError("kpfm: tip_wf_offset_ev is missing (a hidden draw or an explicit value)")
-        d: dict[str, Any] = {"tip_wf_offset_ev": float(cfg["tip_wf_offset_ev"])}
+        if "tip_protrusion_nm" not in cfg:
+            raise ValueError("kpfm: tip_protrusion_nm is missing (a hidden draw or an explicit value)")
+        d: dict[str, Any] = {"tip_wf_offset_ev": float(cfg["tip_wf_offset_ev"]),
+                             "tip_protrusion_m": float(cfg["tip_protrusion_nm"]) * 1e-9}
+        if "body_radius_nm" in cfg:
+            d["body_radius_m"] = float(cfg["body_radius_nm"]) * 1e-9
         if "cone_half_angle_deg" in cfg:
             d["cone_half_angle_rad"] = math.radians(float(cfg["cone_half_angle_deg"]))
         if "cone_length_um" in cfg:
             d["cone_length_m"] = float(cfg["cone_length_um"]) * 1e-6
-        for k in ("bg_c2_f_per_m2", "pll_bandwidth_hz", "wf_local_max_ev", "dphi_nacl_ev", "nacl_coverage"):
+        for k in ("pll_bandwidth_hz", "wf_local_max_ev", "dphi_nacl_ev", "nacl_coverage"):
             if k in cfg:
                 d[k] = float(cfg[k])
         if "tip_wf_range_ev" in cfg:
@@ -103,8 +114,9 @@ class KpfmParams:
         p = cls(**d)
         if not (0.0 < p.cone_half_angle_rad < math.pi / 2):
             raise ValueError("kpfm: cone_half_angle_deg must be in (0, 90)")
-        if p.pll_bandwidth_hz <= 0 or p.cone_length_m <= 0:
-            raise ValueError("kpfm: pll_bandwidth_hz and cone_length_um must be positive")
+        if p.pll_bandwidth_hz <= 0 or p.cone_length_m <= 0 or p.body_radius_m <= 0 or p.tip_protrusion_m <= 0:
+            raise ValueError("kpfm: pll_bandwidth_hz, cone_length_um, body_radius_nm and tip_protrusion_nm "
+                             "must be positive")
         if p.tip_wf_range_ev[0] > p.tip_wf_range_ev[1]:
             raise ValueError("kpfm: tip_wf_range_ev must be [lo, hi]")
         return p
@@ -112,9 +124,10 @@ class KpfmParams:
     def as_truth(self) -> dict:
         """The constants as plain floats, for ``truth()["kpfm"]["params"]`` (ledger and replay only)."""
         return {"tip_wf_offset_ev": float(self.tip_wf_offset_ev),
+                "tip_protrusion_nm": self.tip_protrusion_m * 1e9,
+                "body_radius_nm": self.body_radius_m * 1e9,
                 "cone_half_angle_deg": math.degrees(self.cone_half_angle_rad),
                 "cone_length_um": self.cone_length_m * 1e6,
-                "bg_c2_f_per_m2": float(self.bg_c2_f_per_m2),
                 "pll_bandwidth_hz": float(self.pll_bandwidth_hz),
                 "tip_wf_range_ev": [float(self.tip_wf_range_ev[0]), float(self.tip_wf_range_ev[1])],
                 "wf_local_max_ev": float(self.wf_local_max_ev),
@@ -145,13 +158,58 @@ def c_cone(d, radius_m: float, half_angle_rad: float, length_m: float):
                                          + radius_m * math.cos(th) ** 2 / (math.sin(th) * zeta))
 
 
-def c_background(d, c2_f_per_m2: float):
-    """C' of the shank and the sensor electrodes: constant curvature c2, so C' = c2 (d − d_bg) and
-    negative for d ≪ d_bg = 1 µm."""
-    return c2_f_per_m2 * (np.asarray(d, float) - BG_REF_DISTANCE_M)
-
-
 VStar = Any   # a float, or a callable d -> V*(d) for one piece
+
+
+# ── a contact-potential map under the tip: kernel averaging by quadrature ───────────────────────
+@dataclass
+class IslandCpd:
+    """What the electrostatic model needs to know about the sample under the tip when the surface has
+    NaCl islands: where the tip is, the film indicator χ(x, y), the bare potential and the drop.
+
+    V*(x, y) = ``vstar_bare_v`` − ``dphi_v`` χ(x, y): the film lowers the sample's work function by Δφ
+    (so V* = (φ_sample − φ_tip)/e falls). The film also adds a dielectric: a capacitor gap of
+    vacuum g over a film of thickness t counts as g − t (1 − 1/ε_r). ``shift_m`` = h_app χ_c is
+    how far the apparent surface under the tip's centre sits above the metal plane, since the
+    model's distances are measured from the metal. ``apex_xy`` are the sample-frame centres of the
+    tip's apexes. The cone sees only the site's coverage (a wide average); the body is far enough
+    from the film for its dielectric correction to be left out (its gap is d + h_p ≳ 5 nm, against
+    a correction of at most 0.47 nm), but it does average V* over its footprint."""
+    chi_fn: Callable
+    apex_xy: tuple
+    vstar_bare_v: float
+    dphi_v: float
+    coverage: float
+    thickness_m: float
+    eps_r: float
+    shift_m: float
+
+    N_RADII = 48              # nodes per ring grid: log-spaced radii up to ρ_c ...
+    N_ANGLES = 24             # ... and this many angles per ring
+
+    @property
+    def film_gap_m(self) -> float:
+        """t (1 − 1/ε_r): what a film of indicator 1 takes off the capacitor gap."""
+        return self.thickness_m * (1.0 - 1.0 / self.eps_r)
+
+
+def _ring_grid(radius_m: float, half_angle_rad: float, n_r: int, n_a: int):
+    """Polar nodes over the footprint of a sphere, ρ from 0 to ρ_c = R cosθ: ``(rho, phi, dA)`` flat.
+    The ring edges are log-spaced (the integrand varies on the scale √(2 R D), far below ρ_c for a body)
+    and each ring carries two Gauss–Legendre nodes in u = ρ² (dA = π du), so the closed form of a
+    uniform potential is reproduced to ~1e-5 (tested to 1e-3)."""
+    rho_c = radius_m * math.cos(half_angle_rad)
+    edges = np.concatenate([[0.0], np.geomspace(1e-3 * rho_c, rho_c, n_r)])
+    u0, u1 = edges[:-1] ** 2, edges[1:] ** 2
+    half = 0.5 * (u1 - u0)
+    centre = 0.5 * (u0 + u1)
+    off = half / math.sqrt(3.0)
+    u = np.stack([centre - off, centre + off], axis=1).ravel()          # two nodes per ring
+    w = np.repeat(math.pi * half, 2) / n_a                               # area per node and angle
+    phi = (np.arange(n_a) + 0.5) * (2.0 * math.pi / n_a)
+    rho = np.repeat(np.sqrt(u), n_a)
+    ang = np.tile(phi, u.size)
+    return rho, ang, np.repeat(w, n_a)
 
 
 def _vstar_at(v, d):
@@ -163,29 +221,93 @@ class ElectrostaticModel:
 
     ``apexes`` is a sequence of ``(dz, w)``: the leading apex has dz = 0 and w = 1, a secondary
     apex sits ``-dz`` further back (dz ≤ 0) and carries the weight ``w`` of the sphere term; the
-    cone and the background belong to the tip as a whole."""
+    body and the cone belong to the tip as a whole (the cone stands on the body)."""
 
     def __init__(self, params: KpfmParams, radius_m: float, z0_m: float,
-                 apexes: Sequence[tuple[float, float]] = ((0.0, 1.0),)):
+                 apexes: Sequence[tuple[float, float]] = ((0.0, 1.0),), cpd: IslandCpd | None = None):
         self.p = params
         self.radius_m = float(radius_m)
         self.z0_m = float(z0_m)
         self.apexes = tuple((float(dz), float(w)) for dz, w in apexes)
+        self.cpd = cpd                       # None: one V* everywhere, the closed forms of milestone 1
+        self._grids: dict | None = None
 
     def c_prime(self, d):
-        """(C'_sphere, C'_cone, C'_background) at gap-plus-offset ``d`` (arrays)."""
+        """(C'_apex sphere, C'_cone, C'_body sphere) at gap-plus-offset ``d`` (arrays). The body
+        and the cone are seen from d + h_p: the body is set back by the tip's protrusion."""
         d = np.asarray(d, float)
         p = self.p
         sph = np.zeros_like(d)
         for dz, w in self.apexes:
             sph = sph + w * c_sphere(d - dz, self.radius_m, p.cone_half_angle_rad)
+        db = d + p.tip_protrusion_m
         return (sph,
-                c_cone(d, self.radius_m, p.cone_half_angle_rad, p.cone_length_m),
-                c_background(d, p.bg_c2_f_per_m2))
+                c_cone(db, p.body_radius_m, p.cone_half_angle_rad, p.cone_length_m),
+                c_sphere(db, p.body_radius_m, p.cone_half_angle_rad))
 
-    def moments(self, d, vstar: VStar | Sequence[VStar]):
+    # ── with a contact-potential map: quadrature over each sphere's footprint ──
+    def _build_grids(self) -> dict:
+        """The fixed polar grids of one spectrum: for every apex and for the body, the nodes' area
+        weights, their dielectric gap correction and their V* (the χ map sampled once)."""
+        c, p = self.cpd, self.p
+        rho_t, ang_t, da_t = _ring_grid(self.radius_m, p.cone_half_angle_rad, c.N_RADII, c.N_ANGLES)
+        rho_b, ang_b, da_b = _ring_grid(p.body_radius_m, p.cone_half_angle_rad, c.N_RADII, c.N_ANGLES)
+
+        def sample(cx, cy, rho, ang):
+            return np.asarray(c.chi_fn(cx + rho * np.cos(ang), cy + rho * np.sin(ang)), float)
+
+        tips = []
+        for (dz, w), (ax, ay) in zip(self.apexes, c.apex_xy):
+            chi = sample(ax, ay, rho_t, ang_t)
+            tips.append((dz, w, rho_t ** 2 / (2.0 * self.radius_m), da_t, c.film_gap_m * chi,
+                         c.vstar_bare_v - c.dphi_v * chi))
+        ax, ay = c.apex_xy[0]
+        chi_b = sample(ax, ay, rho_b, ang_b)
+        body = (rho_b ** 2 / (2.0 * p.body_radius_m), da_b, c.vstar_bare_v - c.dphi_v * chi_b)
+        return {"tips": tips, "body": body}
+
+    @staticmethod
+    def _quad(D, curv, da, film, vstar):
+        """Σ c' dA, Σ c' V* dA, Σ c' V*² dA over a grid with c' = −ε0/g², g = D + ρ²/2R − film."""
+        m0, m1, m2 = (np.empty_like(D) for _ in range(3))
+        for lo in range(0, D.size, 256):          # a few MB at a time: a Z spectrum asks for thousands of gaps
+            g = np.maximum(D[lo:lo + 256, None] + curv[None, :] - film[None, :], 0.05e-9)
+            c = -EPS0 * da[None, :] / (g * g)
+            m0[lo:lo + 256] = c.sum(axis=1)
+            m1[lo:lo + 256] = (c * vstar).sum(axis=1)
+            m2[lo:lo + 256] = (c * vstar * vstar).sum(axis=1)
+        return m0, m1, m2
+
+    def moments_by_piece(self, d):
+        """[(M0, M1, M2) of the apex spheres, of the cone, of the body] with the contact-potential map
+        (``cpd``). ``d`` is the gap to the *apparent* surface plus z0, as in :meth:`moments`; the
+        quadrature measures from the metal plane (``cpd.shift_m`` further)."""
+        if self._grids is None:
+            self._grids = self._build_grids()
+        c, p = self.cpd, self.p
+        shape = np.shape(d)
+        D = np.atleast_1d(np.asarray(d, float)).ravel() + c.shift_m
+        tip = [np.zeros_like(D) for _ in range(3)]
+        for dz, w, curv, da, film, vs in self._grids["tips"]:
+            m = self._quad(D - dz, curv, da, film, vs)
+            for k in range(3):
+                tip[k] = tip[k] + w * m[k]
+        db = D + p.tip_protrusion_m
+        cone0 = c_cone(db, p.body_radius_m, p.cone_half_angle_rad, p.cone_length_m)
+        v_cone = c.vstar_bare_v - c.dphi_v * c.coverage          # a wide average: the site's coverage
+        curv_b, da_b, vs_b = self._grids["body"]
+        body = self._quad(db, curv_b, da_b, np.zeros_like(da_b), vs_b)
+        out = [tuple(tip), (cone0, cone0 * v_cone, cone0 * v_cone * v_cone), body]
+        return [tuple(a.reshape(shape) for a in part) for part in out]
+
+    def moments(self, d, vstar: VStar | Sequence[VStar] = None):
         """(M0, M1, M2). ``vstar`` is one V* for every piece, or one entry per piece
-        (sphere, cone, background), each a float or a callable d -> V*(d)."""
+        (apex sphere, cone, body sphere), each a float or a callable d -> V*(d). With a
+        contact-potential map (``cpd``) it is ignored: V* comes from the map, averaged over each
+        sphere's footprint."""
+        if self.cpd is not None:
+            parts = self.moments_by_piece(d)
+            return tuple(sum(p[k] for p in parts) for k in range(3))
         parts = self.c_prime(d)
         vs = list(vstar) if isinstance(vstar, (tuple, list)) else [vstar] * 3
         m0 = m1 = m2 = 0.0
@@ -207,6 +329,26 @@ class ElectrostaticModel:
         def f(z):
             return 0.5 * self.moments(np.asarray(z, float) + self.z0_m, vstar)[which]
         return f
+
+
+class BodyVdwLaw:
+    """A force law plus the van der Waals force of the tip body: F = base.F(z) − A_H R_b / (6 (z + h_p + z0)²).
+
+    The body is a sphere of radius R_b set back by h_p, the same sphere that carries the capacitive
+    background, so the sharpness h_p fixes both backgrounds (4a). A_H and z0 are the force block's
+    own (the body is the same metal as the apex). Hand check: A_H = 200 zJ, R_b = 150 nm,
+    z = 0.5 nm, h_p = 5 nm, z0 = 0.3 nm gives −2e-19·1.5e-7 / (6·(5.8e-9)²) = −0.149 nN."""
+
+    def __init__(self, base, hamaker_j: float, body_radius_m: float, protrusion_m: float, z0_m: float):
+        self.base = base
+        self.hamaker_j = float(hamaker_j)
+        self.body_radius_m = float(body_radius_m)
+        self.protrusion_m = float(protrusion_m)
+        self.z0_m = float(z0_m)
+
+    def F(self, z):
+        return self.base.F(z) + vdw_force(np.asarray(z, float) + self.protrusion_m, self.hamaker_j,
+                                          self.body_radius_m, self.z0_m)
 
 
 class ElectrostaticLaw:

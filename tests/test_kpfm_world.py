@@ -13,7 +13,7 @@ NEW_STREAMS = {TIP_WF_STREAM, STS_DF_STREAM, KELVIN_STREAM, STS_BWD_STREAM}
 
 
 def kpfm_scenario(tmp_path, *, switch=True, kpfm=True, hidden_kpfm=None, rig="reference-stm-qplus",
-                  force=True, physics_extra=None, name="p8x", paper=False):
+                  force=True, physics_extra=None, name="p8x", paper=False, nacl=False):
     """A minimal electrostatics scenario on bare Cu(111), written to ``tmp_path``."""
     ini = {
         "approached": True, "bias_v": 0.1, "setpoint_a": 10.0e-12,
@@ -32,14 +32,17 @@ def kpfm_scenario(tmp_path, *, switch=True, kpfm=True, hidden_kpfm=None, rig="re
         ini["force"] = {"D_e_mev": 100.0, "a_per_nm": 12.0, "z_e_nm": 0.30, "bg_frac": 0.1,
                         "hamaker_zj": 200.0, "z0_nm": 0.30, "sigma_df_hz": 0.2}
     if kpfm:
-        ini["kpfm"] = {"cone_half_angle_deg": 15.0, "cone_length_um": 10.0, "bg_c2_f_per_m2": 0.015,
+        ini["kpfm"] = {"cone_half_angle_deg": 15.0, "cone_length_um": 10.0, "body_radius_nm": 150.0,
                        "pll_bandwidth_hz": 10.0, "tip_wf_range_ev": [-0.3, 0.3], "wf_local_max_ev": 0.02}
     d = {"id": name, "family": "T", "rig": rig, "material": "Cu(111)", "time_scale": 20,
          "initial": ini, "budget": {"sim_hours": 1.0, "wire_cmds": 1000},
          "success": {"kind": "tip_repaired"},
          "hidden": {"qplus": {"f0_hz": [25000.0, 35000.0], "k_n_per_m": [1600.0, 2000.0], "q": [10000.0, 40000.0]}}}
     if (switch or kpfm) if hidden_kpfm is None else hidden_kpfm:
-        d["hidden"]["kpfm"] = {"tip_wf_offset_ev": [-0.3, 0.3]}
+        d["hidden"]["kpfm"] = {"tip_wf_offset_ev": [-0.3, 0.3], "tip_protrusion_nm": [4.0, 6.0]}
+    if nacl:                        # NaCl islands (a property of the sample), coverage drawn per seed
+        ini["surface"]["nacl"] = {"eps_r": 5.9}
+        d["hidden"].setdefault("kpfm", {}).update(nacl_coverage=[0.2, 0.3], dphi_nacl_ev=[0.9, 1.0])
     if paper:                       # what an Instrument needs to be built on it (a development claim)
         d.update(family="P8", success={"kind": "claims_verified"},
                  paper={"id": "P8", "title": "test", "ref": "-"},

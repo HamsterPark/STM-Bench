@@ -239,6 +239,8 @@ class Tip:
         transfer = self.atomic_transfer(surface.material.first_order_period_m)
         if len(apexes) == 1 and apexes[0].dx == 0 and apexes[0].dy == 0:
             smooth = surface.height_smooth(x, y) + apexes[0].dz + self.length_m
+            if getattr(surface, "nacl", None) is not None:
+                smooth = smooth + surface.island_height(x, y, bias_v)
             atomic = surface.atomic_height(x, y) * transfer if transfer > 1e-4 else np.zeros_like(smooth)
             elec = self._electronic(surface, x, y, kappa_m, bias_v)
             if elec is not None:
@@ -246,7 +248,10 @@ class Tip:
             return smooth, atomic
         hs = []
         for a in apexes:
-            hs.append(surface.height_smooth(x + a.dx, y + a.dy) + a.dz)
+            h_a = surface.height_smooth(x + a.dx, y + a.dy) + a.dz
+            if getattr(surface, "nacl", None) is not None:
+                h_a = h_a + surface.island_height(x + a.dx, y + a.dy, bias_v)
+            hs.append(h_a)
         hs = np.stack(hs)
         hmax = hs.max(axis=0)
         wsum = sum(a.w for a in apexes) or 1.0

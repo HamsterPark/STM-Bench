@@ -248,6 +248,9 @@ class _PathSurface:
 
     def __init__(self, surface, atoms: _Atoms, step_m: float, cov_blur: np.ndarray, direction: np.ndarray):
         self._surface = surface
+        # Tip.height_parts asks the surface it is given for ``nacl``: say it here, not through __getattr__,
+        # so that a path over NaCl islands cannot silently lose them (None in every other world)
+        self.nacl = surface.nacl
         self._atoms = atoms
         self._cov = np.asarray(cov_blur, float)
         # a straight edge or a smooth feature crossed along ``direction`` is blurred by the width
@@ -263,6 +266,13 @@ class _PathSurface:
         if self._sigma_samples > 0.3 and base.size > 1:
             base = ndimage.gaussian_filter1d(base, self._sigma_samples, mode="nearest")
         return base + self._atoms.bumps(x, y, self._cov)
+
+    def island_height(self, x: np.ndarray, y: np.ndarray, bias_v: float) -> np.ndarray:
+        """NaCl islands along the path, blurred along it as the rest of the smooth surface is."""
+        h = self._surface.island_height(np.asarray(x, float), np.asarray(y, float), bias_v)
+        if self._sigma_samples > 0.3 and h.size > 1:
+            h = ndimage.gaussian_filter1d(h, self._sigma_samples, mode="nearest")
+        return h
 
     def atomic_height(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         return self._surface.atomic_height(x, y)

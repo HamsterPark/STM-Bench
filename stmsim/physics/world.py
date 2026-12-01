@@ -1057,15 +1057,40 @@ class World:
 
     def electrostatic_model(self):
         """The capacitive model of the tip as it is now (radius, apexes)."""
-        from .electrostatics import ElectrostaticModel
+        from .electrostatics import ElectrostaticModel, IslandCpd
+        cpd = None
+        if self.surface.nacl is not None:
+            # NaCl islands: V* is a map, averaged over the tip's footprint (kernel averaging)
+            prm, _ = self.surface.nacl
+            lay = self.surface.nacl_layout()
+            sx, sy = self.sample_xy()
+            chi_c = float(self.surface.island_chi(np.array([sx]), np.array([sy]))[0])
+            cpd = IslandCpd(chi_fn=self.surface.island_chi,
+                            apex_xy=tuple((sx + a.dx, sy + a.dy) for a in self.tip.apexes),
+                            vstar_bare_v=self.vstar_bare_v(), dphi_v=float(self.kpfm.dphi_nacl_ev),
+                            coverage=lay.coverage_realised(), thickness_m=prm.thickness_m,
+                            eps_r=prm.eps_r, shift_m=prm.h_app_m(self.bias_v) * chi_c)
         return ElectrostaticModel(self.kpfm, self.tip.radius_m, self.force.z0_m,
-                                  [(a.dz, a.w) for a in self.tip.apexes])
+                                  [(a.dz, a.w) for a in self.tip.apexes], cpd=cpd)
 
     def _kpfm_truth(self) -> dict:
-        return {"tip_wf_offset_ev": float(self.tip.wf_offset_ev),
-                "v_star_bare_v": self.vstar_bare_v(),
-                "pll_bandwidth_hz": float(self.kpfm.pll_bandwidth_hz),
-                "params": self.kpfm.as_truth()}
+        out = {"tip_wf_offset_ev": float(self.tip.wf_offset_ev),
+               "v_star_bare_v": self.vstar_bare_v(),
+               "pll_bandwidth_hz": float(self.kpfm.pll_bandwidth_hz),
+               "params": self.kpfm.as_truth()}
+        if self.surface.nacl is not None:
+            out["nacl"] = self._nacl_truth()
+        return out
+
+    def _nacl_truth(self) -> dict:
+        """The islands as the judge and the replay see them (ledger only)."""
+        prm, cov = self.surface.nacl
+        lay = self.surface.nacl_layout()
+        sx, sy = self.sample_xy()
+        return {"n_islands": lay.n, "coverage_target": float(cov),
+                "coverage_realised": lay.coverage_realised(),
+                "chi_at_tip": float(self.surface.island_chi(np.array([sx]), np.array([sy]))[0]),
+                "h_app_nm": prm.h_app_m(self.bias_v) * 1e9, "params": prm.as_truth()}
 
     # ── qPlus force spectroscopy ──
     def force_law_here(self):
@@ -1081,7 +1106,18 @@ class World:
             w_lat = math.exp(-0.5 * (d / self.force.sigma_lat_m) ** 2)
         law = ForceLaw(self.force, radius_m=self.tip.radius_m, w_lat=w_lat)
         if self.kpfm is not None:
-            from .electrostatics import ElectrostaticLaw
+            from .electrostatics import BodyVdwLaw, ElectrostaticLaw
+            p = self.kpfm
+            shift = 0.0
+            if self.surface.nacl is not None:
+                # over a film the van der Waals planes are the metal's, the short-range one the film's top
+                from .nacl import IslandForceLaw
+                prm = self.surface.nacl[0]
+                h_app = prm.h_app_m(self.bias_v)
+                chi_c = float(self.surface.island_chi(np.array([sx]), np.array([sy]))[0])
+                law = IslandForceLaw(law, chi_c, h_app, prm.thickness_m)
+                shift = h_app * chi_c
+            law = BodyVdwLaw(law, self.force.hamaker_j, p.body_radius_m, p.tip_protrusion_m + shift, self.force.z0_m)
             law = ElectrostaticLaw(law, self.electrostatic_model(), self.bias_v, self.vstar_bare_v())
         return law
 
@@ -1559,6 +1595,8 @@ class World:
         x = np.asarray(x, float)
         y = np.asarray(y, float)
         hs = np.stack([self.surface.height_smooth(x + a.dx, y + a.dy) + a.dz for a in ap])
+        if self.surface.nacl is not None:
+            hs = hs + np.stack([self.surface.island_height(x + a.dx, y + a.dy, self.bias_v) for a in ap])
         ws = np.array([a.w for a in ap], float).reshape((-1,) + (1,) * x.ndim)
         q = ws * np.exp(2.0 * k * (hs - hs.max(axis=0)))
         q = q / q.sum(axis=0)
