@@ -1057,9 +1057,21 @@ class World:
 
     def electrostatic_model(self):
         """The capacitive model of the tip as it is now (radius, apexes)."""
-        from .electrostatics import ElectrostaticModel
+        from .electrostatics import ElectrostaticModel, IslandCpd
+        cpd = None
+        if self.surface.nacl is not None:
+            # NaCl islands: V* is a map, averaged over the tip's footprint (kernel averaging)
+            prm, _ = self.surface.nacl
+            lay = self.surface.nacl_layout()
+            sx, sy = self.sample_xy()
+            chi_c = float(self.surface.island_chi(np.array([sx]), np.array([sy]))[0])
+            cpd = IslandCpd(chi_fn=self.surface.island_chi,
+                            apex_xy=tuple((sx + a.dx, sy + a.dy) for a in self.tip.apexes),
+                            vstar_bare_v=self.vstar_bare_v(), dphi_v=float(self.kpfm.dphi_nacl_ev),
+                            coverage=lay.coverage_realised(), thickness_m=prm.thickness_m,
+                            eps_r=prm.eps_r, shift_m=prm.h_app_m(self.bias_v) * chi_c)
         return ElectrostaticModel(self.kpfm, self.tip.radius_m, self.force.z0_m,
-                                  [(a.dz, a.w) for a in self.tip.apexes])
+                                  [(a.dz, a.w) for a in self.tip.apexes], cpd=cpd)
 
     def _kpfm_truth(self) -> dict:
         out = {"tip_wf_offset_ev": float(self.tip.wf_offset_ev),

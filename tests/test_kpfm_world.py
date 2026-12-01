@@ -42,7 +42,7 @@ def kpfm_scenario(tmp_path, *, switch=True, kpfm=True, hidden_kpfm=None, rig="re
         d["hidden"]["kpfm"] = {"tip_wf_offset_ev": [-0.3, 0.3], "tip_protrusion_nm": [4.0, 6.0]}
     if nacl:                        # NaCl islands (a property of the sample), coverage drawn per seed
         ini["surface"]["nacl"] = {"eps_r": 5.9}
-        d["hidden"].setdefault("kpfm", {})["nacl_coverage"] = [0.2, 0.3]
+        d["hidden"].setdefault("kpfm", {}).update(nacl_coverage=[0.2, 0.3], dphi_nacl_ev=[0.9, 1.0])
     if paper:                       # what an Instrument needs to be built on it (a development claim)
         d.update(family="P8", success={"kind": "claims_verified"},
                  paper={"id": "P8", "title": "test", "ref": "-"},

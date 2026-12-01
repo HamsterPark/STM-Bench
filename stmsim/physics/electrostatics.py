@@ -161,6 +161,57 @@ def c_cone(d, radius_m: float, half_angle_rad: float, length_m: float):
 VStar = Any   # a float, or a callable d -> V*(d) for one piece
 
 
+# ── a contact-potential map under the tip: kernel averaging by quadrature ───────────────────────
+@dataclass
+class IslandCpd:
+    """What the electrostatic model needs to know about the sample under the tip when the surface has
+    NaCl islands: where the tip is, the film indicator χ(x, y), the bare potential and the drop.
+
+    V*(x, y) = ``vstar_bare_v`` − ``dphi_v`` χ(x, y): the film lowers the sample's work function by Δφ
+    (so V* = (φ_sample − φ_tip)/e falls). The film also adds a dielectric: a capacitor gap of
+    vacuum g over a film of thickness t counts as g − t (1 − 1/ε_r). ``shift_m`` = h_app χ_c is
+    how far the apparent surface under the tip's centre sits above the metal plane, since the
+    model's distances are measured from the metal. ``apex_xy`` are the sample-frame centres of the
+    tip's apexes. The cone sees only the site's coverage (a wide average); the body is far enough
+    from the film for its dielectric correction to be left out (its gap is d + h_p ≳ 5 nm, against
+    a correction of at most 0.47 nm), but it does average V* over its footprint."""
+    chi_fn: Callable
+    apex_xy: tuple
+    vstar_bare_v: float
+    dphi_v: float
+    coverage: float
+    thickness_m: float
+    eps_r: float
+    shift_m: float
+
+    N_RADII = 48              # nodes per ring grid: log-spaced radii up to ρ_c ...
+    N_ANGLES = 24             # ... and this many angles per ring
+
+    @property
+    def film_gap_m(self) -> float:
+        """t (1 − 1/ε_r): what a film of indicator 1 takes off the capacitor gap."""
+        return self.thickness_m * (1.0 - 1.0 / self.eps_r)
+
+
+def _ring_grid(radius_m: float, half_angle_rad: float, n_r: int, n_a: int):
+    """Polar nodes over the footprint of a sphere, ρ from 0 to ρ_c = R cosθ: ``(rho, phi, dA)`` flat.
+    The ring edges are log-spaced (the integrand varies on the scale √(2 R D), far below ρ_c for a body)
+    and each ring carries two Gauss–Legendre nodes in u = ρ² (dA = π du), so the closed form of a
+    uniform potential is reproduced to ~1e-5 (tested to 1e-3)."""
+    rho_c = radius_m * math.cos(half_angle_rad)
+    edges = np.concatenate([[0.0], np.geomspace(1e-3 * rho_c, rho_c, n_r)])
+    u0, u1 = edges[:-1] ** 2, edges[1:] ** 2
+    half = 0.5 * (u1 - u0)
+    centre = 0.5 * (u0 + u1)
+    off = half / math.sqrt(3.0)
+    u = np.stack([centre - off, centre + off], axis=1).ravel()          # two nodes per ring
+    w = np.repeat(math.pi * half, 2) / n_a                               # area per node and angle
+    phi = (np.arange(n_a) + 0.5) * (2.0 * math.pi / n_a)
+    rho = np.repeat(np.sqrt(u), n_a)
+    ang = np.tile(phi, u.size)
+    return rho, ang, np.repeat(w, n_a)
+
+
 def _vstar_at(v, d):
     return v(d) if callable(v) else v
 
@@ -173,11 +224,13 @@ class ElectrostaticModel:
     body and the cone belong to the tip as a whole (the cone stands on the body)."""
 
     def __init__(self, params: KpfmParams, radius_m: float, z0_m: float,
-                 apexes: Sequence[tuple[float, float]] = ((0.0, 1.0),)):
+                 apexes: Sequence[tuple[float, float]] = ((0.0, 1.0),), cpd: IslandCpd | None = None):
         self.p = params
         self.radius_m = float(radius_m)
         self.z0_m = float(z0_m)
         self.apexes = tuple((float(dz), float(w)) for dz, w in apexes)
+        self.cpd = cpd                       # None: one V* everywhere, the closed forms of milestone 1
+        self._grids: dict | None = None
 
     def c_prime(self, d):
         """(C'_apex sphere, C'_cone, C'_body sphere) at gap-plus-offset ``d`` (arrays). The body
@@ -192,9 +245,69 @@ class ElectrostaticModel:
                 c_cone(db, p.body_radius_m, p.cone_half_angle_rad, p.cone_length_m),
                 c_sphere(db, p.body_radius_m, p.cone_half_angle_rad))
 
-    def moments(self, d, vstar: VStar | Sequence[VStar]):
+    # ── with a contact-potential map: quadrature over each sphere's footprint ──
+    def _build_grids(self) -> dict:
+        """The fixed polar grids of one spectrum: for every apex and for the body, the nodes' area
+        weights, their dielectric gap correction and their V* (the χ map sampled once)."""
+        c, p = self.cpd, self.p
+        rho_t, ang_t, da_t = _ring_grid(self.radius_m, p.cone_half_angle_rad, c.N_RADII, c.N_ANGLES)
+        rho_b, ang_b, da_b = _ring_grid(p.body_radius_m, p.cone_half_angle_rad, c.N_RADII, c.N_ANGLES)
+
+        def sample(cx, cy, rho, ang):
+            return np.asarray(c.chi_fn(cx + rho * np.cos(ang), cy + rho * np.sin(ang)), float)
+
+        tips = []
+        for (dz, w), (ax, ay) in zip(self.apexes, c.apex_xy):
+            chi = sample(ax, ay, rho_t, ang_t)
+            tips.append((dz, w, rho_t ** 2 / (2.0 * self.radius_m), da_t, c.film_gap_m * chi,
+                         c.vstar_bare_v - c.dphi_v * chi))
+        ax, ay = c.apex_xy[0]
+        chi_b = sample(ax, ay, rho_b, ang_b)
+        body = (rho_b ** 2 / (2.0 * p.body_radius_m), da_b, c.vstar_bare_v - c.dphi_v * chi_b)
+        return {"tips": tips, "body": body}
+
+    @staticmethod
+    def _quad(D, curv, da, film, vstar):
+        """Σ c' dA, Σ c' V* dA, Σ c' V*² dA over a grid with c' = −ε0/g², g = D + ρ²/2R − film."""
+        m0, m1, m2 = (np.empty_like(D) for _ in range(3))
+        for lo in range(0, D.size, 256):          # a few MB at a time: a Z spectrum asks for thousands of gaps
+            g = np.maximum(D[lo:lo + 256, None] + curv[None, :] - film[None, :], 0.05e-9)
+            c = -EPS0 * da[None, :] / (g * g)
+            m0[lo:lo + 256] = c.sum(axis=1)
+            m1[lo:lo + 256] = (c * vstar).sum(axis=1)
+            m2[lo:lo + 256] = (c * vstar * vstar).sum(axis=1)
+        return m0, m1, m2
+
+    def moments_by_piece(self, d):
+        """[(M0, M1, M2) of the apex spheres, of the cone, of the body] with the contact-potential map
+        (``cpd``). ``d`` is the gap to the *apparent* surface plus z0, as in :meth:`moments`; the
+        quadrature measures from the metal plane (``cpd.shift_m`` further)."""
+        if self._grids is None:
+            self._grids = self._build_grids()
+        c, p = self.cpd, self.p
+        shape = np.shape(d)
+        D = np.atleast_1d(np.asarray(d, float)).ravel() + c.shift_m
+        tip = [np.zeros_like(D) for _ in range(3)]
+        for dz, w, curv, da, film, vs in self._grids["tips"]:
+            m = self._quad(D - dz, curv, da, film, vs)
+            for k in range(3):
+                tip[k] = tip[k] + w * m[k]
+        db = D + p.tip_protrusion_m
+        cone0 = c_cone(db, p.body_radius_m, p.cone_half_angle_rad, p.cone_length_m)
+        v_cone = c.vstar_bare_v - c.dphi_v * c.coverage          # a wide average: the site's coverage
+        curv_b, da_b, vs_b = self._grids["body"]
+        body = self._quad(db, curv_b, da_b, np.zeros_like(da_b), vs_b)
+        out = [tuple(tip), (cone0, cone0 * v_cone, cone0 * v_cone * v_cone), body]
+        return [tuple(a.reshape(shape) for a in part) for part in out]
+
+    def moments(self, d, vstar: VStar | Sequence[VStar] = None):
         """(M0, M1, M2). ``vstar`` is one V* for every piece, or one entry per piece
-        (apex sphere, cone, body sphere), each a float or a callable d -> V*(d)."""
+        (apex sphere, cone, body sphere), each a float or a callable d -> V*(d). With a
+        contact-potential map (``cpd``) it is ignored: V* comes from the map, averaged over each
+        sphere's footprint."""
+        if self.cpd is not None:
+            parts = self.moments_by_piece(d)
+            return tuple(sum(p[k] for p in parts) for k in range(3))
         parts = self.c_prime(d)
         vs = list(vstar) if isinstance(vstar, (tuple, list)) else [vstar] * 3
         m0 = m1 = m2 = 0.0
