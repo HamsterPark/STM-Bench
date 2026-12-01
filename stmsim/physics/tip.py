@@ -379,8 +379,9 @@ class Tip:
 
     # ── work function (``electrostatics``) ────────────────────────────────────
     # ASSUMED, not measured (docs: FEASIBILITY §2.3): different tips differ by "a few hundred mV"
-    # in contact potential (Gross et al. 2014 report such offsets between CO-terminated and
-    # metal tips), so a tip that is replaced as a whole gets a fresh offset from the scenario's
+    # in contact potential. Gross et al. 2014 (Fig. 2 caption; NaCl(2 ML)/Cu(111)) chose imaging
+    # biases of 0, +200, -200 and 0 mV for Cu, Au, Cl and Xe terminated tips, roughly to compensate
+    # the local contact potential difference of each. So a tip that is replaced as a whole gets a fresh offset from the scenario's
     # range; a local rearrangement of the same apex moves it by at most ``local_max_ev``; a picked-up
     # atom moves V* by a species-dependent amount that the drop undoes.
     WF_REPLACED_BY = {"pulse": ("reshaped_better", "reshaped_multi", "reshaped_blunt", "destroyed"),
