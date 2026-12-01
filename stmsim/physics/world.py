@@ -1081,7 +1081,9 @@ class World:
             w_lat = math.exp(-0.5 * (d / self.force.sigma_lat_m) ** 2)
         law = ForceLaw(self.force, radius_m=self.tip.radius_m, w_lat=w_lat)
         if self.kpfm is not None:
-            from .electrostatics import ElectrostaticLaw
+            from .electrostatics import BodyVdwLaw, ElectrostaticLaw
+            p = self.kpfm
+            law = BodyVdwLaw(law, self.force.hamaker_j, p.body_radius_m, p.tip_protrusion_m, self.force.z0_m)
             law = ElectrostaticLaw(law, self.electrostatic_model(), self.bias_v, self.vstar_bare_v())
         return law
 

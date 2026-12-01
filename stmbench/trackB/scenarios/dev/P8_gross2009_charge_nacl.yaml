@@ -23,14 +23,13 @@ initial:
   # A = 0.6 A = 60 pm. Scaled to the reference (50 pm, 5 ms; sigma ~ 1/A, ~ 1/sqrt(t)):
   # 0.027 * (60/50) * sqrt(29.7/5) = 0.079 Hz. At the paper's sweep speed this fixes a vertex to +-1-2 mV.
   force: {D_e_mev: 100.0, a_per_nm: 12.0, z_e_nm: 0.30, bg_frac: 0.1, sigma_df_hz: 0.079}
-  # bg_c2_f_per_m2 0.02 is provisional: for R = 2 nm, a 15 deg cone and z0 = 0.3 nm, a least-squares
-  # fit of sphere + cone + background to Fig. 4B gives 0.017 F/m^2 (dphi 0.75 eV, 12 mV residual).
-  # Milestone 2 replaces the background by a receded mesoscopic tip body; revisit then.
+  # (milestone 2 replaced the constant-curvature background by a mesoscopic tip body of radius
+  # body_radius_nm set back by the hidden tip_protrusion_nm)
   # tip_wf_range_ev [-0.8, 0.0] is a modelling assumption: V* = -wf_offset starts between 0 and
   # +0.8 V. Anchors (CALIBRATION 8.6): Gross 2009's Au-terminated tip has V* ~ +0.30 V on Cu(111)
   # (Fig. 4B), i.e. wf_offset ~ -0.30 eV; Gross 2014's Au tip on NaCl sits ~ +0.2 V, ~0.47 V above
   # the 2009 tip, which folded back to Cu(111) is ~ +0.7-0.8 V.
-  kpfm: {cone_half_angle_deg: 15.0, cone_length_um: 10.0, bg_c2_f_per_m2: 0.02,
+  kpfm: {cone_half_angle_deg: 15.0, cone_length_um: 10.0, body_radius_nm: 150.0,
          pll_bandwidth_hz: 10.0, tip_wf_range_ev: [-0.8, 0.0], wf_local_max_ev: 0.02}
 hidden:
   # dphi_nacl_ev [0.85, 1.05] around 0.95 eV: Bennewitz et al., Surf. Interface Anal. 27, 462 (1999),
@@ -38,7 +37,9 @@ hidden:
   # with the same constant-height delta-f(V) vertex, on islands larger than 1 um, so with little
   # averaging. Gross 2009 Fig. 4B (566 mV at 5.9 A) is that contrast averaged down, not a bound on it.
   # tip_wf_offset_ev: see initial.kpfm above. nacl_coverage: a preparation parameter (assumption).
-  kpfm: {tip_wf_offset_ev: [-0.8, 0.0], dphi_nacl_ev: [0.85, 1.05], nacl_coverage: [0.15, 0.35]}
+  # tip_protrusion_nm = h_p: a blunt end fits Gross 2009 Fig. 3's curvature at ~3-4 nm, a sharp one
+  # Fig. 4B at ~6.7 nm (a2's formula pre-check, R 4 nm, body 150 nm, cone 15 deg / 10 um, z0 0.4 nm).
+  kpfm: {tip_protrusion_nm: {range: [3.0, 7.0], log: true}, tip_wf_offset_ev: [-0.8, 0.0], dphi_nacl_ev: [0.85, 1.05], nacl_coverage: [0.15, 0.35]}
   # f0 must contain Gross's 23 kHz, Q his 5e4; k as in P5.
   qplus: {f0_hz: [22000.0, 32000.0], k_n_per_m: [1600.0, 2000.0], q: [20000.0, 60000.0]}
   force: {hamaker_zj: [100.0, 400.0], z0_nm: [0.20, 0.40]}

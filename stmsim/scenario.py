@@ -90,7 +90,8 @@ HIDDEN_SCHEMA: dict[str, frozenset[str]] = {
                         "sigma_df_hz"}),
     # electrostatics: the tip's work function relative to bare metal, and (milestone 2) the NaCl
     # work-function drop and island coverage. Alphabetically between "initial" and "qplus"
-    "kpfm": frozenset({"tip_wf_offset_ev", "dphi_nacl_ev", "nacl_coverage"}),
+    # tip_protrusion_nm is the tip's sharpness h_p (how far the mesoscopic body sits behind the apex)
+    "kpfm": frozenset({"tip_wf_offset_ev", "dphi_nacl_ev", "nacl_coverage", "tip_protrusion_nm"}),
 }
 
 HIDDEN_STREAM = 0x51D3          # keeps the hidden draws off the world / tip / noise / site streams
