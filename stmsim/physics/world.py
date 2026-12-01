@@ -1591,8 +1591,156 @@ class World:
         return out
 
     # ── spectroscopy ──
+    # ── bias sweeps with the electrostatic model (``electrostatics``) ──
+    def _sts_curve_kpfm(self, v_start: float, v_end: float, n: int, z_offset_m: float,
+                        settle_s: float, integ_s: float, backward: bool) -> dict:
+        """The bias sweep of a world with the electrostatic model: the current as before, and,
+        while the qPlus sensor oscillates, Δf(V) through the PLL's lag and its amplitude; with
+        ``backward`` also the retrace. The draw order of the forward sweep is the original's
+        (noise model, then ``self.rng`` for the jump, then ``self.rng`` for dI/dV); everything
+        new draws from its own generator (``rng_sts_df``: Δf, ``rng_sts_bwd``: the retrace)."""
+        from .electrostatics import df_parabola, pll_lag
+        from .forces import averaged_current_factor, delta_f
+        with self.lock:
+            vs = np.linspace(v_start, v_end, n)
+            h = self.surface_height_here()
+            z_tip = self.achievable_z_tip()
+            gap = max(z_tip + z_offset_m - h, 0.02e-9)
+            sx, sy = self.sample_xy()
+            rho_s = self.ldos_under_tip(sx, sy)
+            amp_free = self.pll.amplitude_now(self.clock.wall()) if (self.pll is not None and self.pll.output_on) else 0.0
+            osc = amp_free > 0
+            i_clean = iv_curve(vs, gap, self.phi_junction(), rho_s, self.tip.ldos)
+            if osc:
+                # the loop and the electrometer see the current averaged over the oscillation
+                i_clean = i_clean * averaged_current_factor(self.kappa_m(), amp_free)
+            wall0 = self.clock.wall()
+            t_pt = settle_s + integ_s
+            t = np.arange(n) * t_pt
+            i = self.preamp.clamp(self.noise.current_series(i_clean, wall0 + t))
+            jump, jump_k, jump_f = False, 0, 1.0
+            if self.tip.lambda_per_s > 2e-3 and self.rng.random() < 0.5:
+                jump_k = int(self.rng.integers(n // 4, 3 * n // 4))
+                jump_f = float(self.rng.uniform(0.5, 1.6))
+                i[jump_k:] *= jump_f
+                jump = True
+            didv_ok = n > 2 and abs(v_end - v_start) > 1e-9
+            t_int = integ_s if integ_s > 0 else STS_NOISE_REF_INTEG_S
+            if didv_ok:
+                didv = np.gradient(i, vs)
+                frac = STS_NOISE_FRAC * math.sqrt(STS_NOISE_REF_INTEG_S / max(t_int, 1e-5))
+                didv = didv + self.rng.normal(0, frac * float(np.nanmax(np.abs(didv))) + 1e-14, n)
+            else:
+                didv = np.zeros_like(i)
+            # ── Δf: the physical parabola, the PLL's lag, then noise ──
+            contact = (gap - amp_free) < 0.02e-9
+            df = amp = x_phys = None
+            df_jump = 0.0
+            sigma_df = 0.0
+            tau = 1.0 / (2.0 * math.pi * float(self.pll.phas_bw_hz)) if osc else 0.0
+            y_end = 0.0
+            if osc:
+                law = self.force_law_here()          # an ElectrostaticLaw in this world
+                z_close = np.array([max(gap - amp_free, 0.02e-9)])
+                f0, k_n = float(self.tip.qplus_f0_hz), float(self.tip.qplus_k_n_per_m)
+                base = float(delta_f(law.base.F, z_close, amp_free, f0, k_n)[0])
+                par = df_parabola(law.model, law.vstar, z_close, amp_free, f0, k_n)
+                x_phys = base + float(par["d0"][0]) * vs * vs - 2.0 * float(par["d1"][0]) * vs + float(par["d2"][0])
+                df_lag, y_end = pll_lag(x_phys, settle_s, integ_s, tau, float(x_phys[0]))
+                sigma_df = self._sts_df_sigma(amp_free, t_int)
+                df = df_lag + self.rng_sts_df.normal(0, sigma_df, n)
+                if jump:
+                    # the apex rearranged: Δf steps at the point where the current did
+                    df_jump = float(self.rng_sts_df.uniform(0.2, 1.0)) * (1 if self.rng_sts_df.random() < 0.5 else -1)
+                    df[jump_k:] += df_jump
+                amp = np.full(n, amp_free * (0.05 if contact else 1.0))
+            if contact:
+                depth = float(amp_free - gap)
+                outcome = self.tip.poke(self.clock.sim(), max(depth, 0.0), self.bias_v)
+                self._bury_carried(sx, sy)
+                self._apply_poke_outcome(outcome, sx, sy)
+                if df is not None:
+                    df = np.maximum(50.0, np.abs(df) + 50.0)
+            bwd: dict = {}
+            if backward:
+                bwd = self._sts_backward(vs, i_clean, n, settle_s, integ_s, wall0, jump, jump_f, df_jump,
+                                         didv_ok, t_int, osc, x_phys, tau, y_end, sigma_df, contact)
+            self.sts_counter += 1
+            near_kind, near_m = self.surface.nearest_scatterer(sx, sy)
+            centre_nm = self.surface.corral_centre_distance_nm(sx, sy)
+            self.sts_last = {"v": vs, "i": i, "didv": didv, "gap_m": gap, "jump": jump,
+                             "phi_ev": self.phi_junction(), "sim_s": self.clock.sim(),
+                             "idx": self.sts_counter,
+                             "x_nm": self.tip_x * 1e9, "y_nm": self.tip_y * 1e9,
+                             "sx_nm": sx * 1e9, "sy_nm": sy * 1e9,
+                             "near_kind": near_kind, "near_nm": near_m * 1e9,
+                             "corral_centre_dist_nm": centre_nm}
+            if df is not None:
+                self.sts_last["df"] = df
+                self.sts_last["amp"] = amp
+            self.sts_last.update(bwd)
+            self.sts_records.append({k: v for k, v in self.sts_last.items()
+                                     if k not in ("v", "i", "didv")} |
+                                    {"v": vs, "i": i, "didv": didv})
+            self._event("sts", n=n, v0=v_start, v1=v_end, z_off_m=z_offset_m, jump=jump,
+                        phi_ev=self.phi_junction(), idx=self.sts_counter,
+                        x_m=self.tip_x, y_m=self.tip_y, sx_m=sx, sy_m=sy,
+                        near_kind=near_kind, near_nm=near_m * 1e9,
+                        corral_centre_dist_nm=centre_nm,
+                        bias_v=self.bias_v, setpoint_a=self.zctrl.setpoint_a,
+                        lockin_on=self.lockin_on, lockin_amp_v=self.lockin_amp_v,
+                        # what a pair of sweeps at one place and one height is judged on (a later
+                        # milestone's kelvin_pair): the height reference, the time and the way it was taken.
+                        # gap_m is the truth and goes to the ledger only
+                        feedback_on=bool(self.zctrl.on), z_n_m=float(self.zctrl.z_n),
+                        duration_s=0.3 + n * t_pt * (2 if backward else 1) + 0.1,
+                        oscillating=bool(osc), amplitude_m=float(amp_free), backward=bool(backward),
+                        settle_s=float(settle_s), integ_s=float(integ_s),
+                        pll_bw_hz=float(self.pll.phas_bw_hz) if self.pll is not None else 0.0,
+                        contact=bool(contact), gap_m=float(gap))
+            return self.sts_last
+
+    def _sts_df_sigma(self, amp_free: float, t_int: float) -> float:
+        """Δf noise (Hz) of one bias-sweep point: ``sigma_df_hz`` is the noise at the reference
+        amplitude and integration time; both scale as in :meth:`zspec_curve`."""
+        sigma = float(self.force.sigma_df_hz)
+        return sigma * (DF_NOISE_REF_AMP_M / amp_free) * math.sqrt(STS_NOISE_REF_INTEG_S / max(t_int, 1e-5))
+
+    def _sts_backward(self, vs, i_clean, n, settle_s, integ_s, wall0, jump, jump_f, df_jump,
+                      didv_ok, t_int, osc, x_phys, tau, y_end, sigma_df, contact) -> dict:
+        """The retrace of a sweep: from the last bias back to the first, straight after the forward
+        sweep (the PLL's state carries over), stored in bias order so that an index is the same bias in
+        both. Every noise draw comes from ``rng_sts_bwd`` (a copy of the noise model on that
+        generator), so asking for a retrace moves no draw of any later sweep. A jump of the forward
+        sweep stays for the whole retrace: the apex did not go back."""
+        from .electrostatics import pll_lag
+        noise_b = self.noise.averaged_over(0.0, rng=self.rng_sts_bwd)
+        t_pt = settle_s + integ_s
+        t_b = wall0 + n * t_pt + (n - 1 - np.arange(n)) * t_pt       # point k is visited (n-1-k) steps after the turn
+        i_b = self.preamp.clamp(noise_b.current_series(i_clean, t_b))
+        if jump:
+            i_b = i_b * jump_f
+        if didv_ok:
+            didv_b = np.gradient(i_b, vs)
+            frac = STS_NOISE_FRAC * math.sqrt(STS_NOISE_REF_INTEG_S / max(t_int, 1e-5))
+            didv_b = didv_b + self.rng_sts_bwd.normal(0, frac * float(np.nanmax(np.abs(didv_b))) + 1e-14, n)
+        else:
+            didv_b = np.zeros_like(i_b)
+        out = {"i_bwd": i_b, "didv_bwd": didv_b}
+        if osc:
+            lag_rev, _ = pll_lag(x_phys[::-1], settle_s, integ_s, tau, y_end)
+            df_b = lag_rev[::-1] + self.rng_sts_bwd.normal(0, sigma_df, n)
+            if jump:
+                df_b = df_b + df_jump
+            if contact:
+                df_b = np.maximum(50.0, np.abs(df_b) + 50.0)
+            out["df_bwd"] = df_b
+        return out
+
     def sts_curve(self, v_start: float, v_end: float, n: int, z_offset_m: float = 0.0,
-                  settle_s: float = 0.0, integ_s: float = 0.0) -> dict:
+                  settle_s: float = 0.0, integ_s: float = 0.0, backward: bool = False) -> dict:
+        if self.kpfm is not None:
+            return self._sts_curve_kpfm(v_start, v_end, n, z_offset_m, settle_s, integ_s, bool(backward))
         with self.lock:
             vs = np.linspace(v_start, v_end, n)
             h = self.surface_height_here()

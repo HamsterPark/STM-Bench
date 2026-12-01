@@ -13,7 +13,7 @@ NEW_STREAMS = {TIP_WF_STREAM, STS_DF_STREAM, KELVIN_STREAM, STS_BWD_STREAM}
 
 
 def kpfm_scenario(tmp_path, *, switch=True, kpfm=True, hidden_kpfm=None, rig="reference-stm-qplus",
-                  force=True, physics_extra=None, name="p8x"):
+                  force=True, physics_extra=None, name="p8x", paper=False):
     """A minimal electrostatics scenario on bare Cu(111), written to ``tmp_path``."""
     ini = {
         "approached": True, "bias_v": 0.1, "setpoint_a": 10.0e-12,
@@ -40,6 +40,11 @@ def kpfm_scenario(tmp_path, *, switch=True, kpfm=True, hidden_kpfm=None, rig="re
          "hidden": {"qplus": {"f0_hz": [25000.0, 35000.0], "k_n_per_m": [1600.0, 2000.0], "q": [10000.0, 40000.0]}}}
     if (switch or kpfm) if hidden_kpfm is None else hidden_kpfm:
         d["hidden"]["kpfm"] = {"tip_wf_offset_ev": [-0.3, 0.3]}
+    if paper:                       # what an Instrument needs to be built on it (a development claim)
+        d.update(family="P8", success={"kind": "claims_verified"},
+                 paper={"id": "P8", "title": "test", "ref": "-"},
+                 claims=[{"id": "vstar_v", "say": "x", "kind": "scalar", "unit": "V", "tol": {"abs": 0.05},
+                          "truth": "kpfm.v_star_bare_v", "evidence": {"kind": "frame", "min_fov_nm": 10}}])
     p = tmp_path / f"{name}.yaml"
     p.write_text(yaml.safe_dump(d, allow_unicode=True), encoding="utf-8")
     return p

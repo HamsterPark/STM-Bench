@@ -228,6 +228,10 @@ def _r(x: float, nd: int = 4) -> float:
     return float(round(float(x), nd))
 
 
+#: the channels a bias sweep gains in a world with the electrostatic model, in the order they are stored
+_STS_EXTRA = ("df", "amp", "i_bwd", "didv_bwd", "df_bwd")
+
+
 def _peak(a) -> float:
     """The largest |value| of a curve, NaN-safe (0 for a curve with no finite point)."""
     a = np.asarray(a, float)
@@ -624,22 +628,31 @@ class Instrument:
             raise ActionError("sts: no tunnelling junction (the tip is withdrawn)")
         settle, integ = float(settle_ms) * 1e-3, float(integration_ms) * 1e-3
         cur = w.sts_curve(float(v_start), float(v_end), int(points), z_offset_m=float(z_offset_nm) * 1e-9,
-                          settle_s=settle, integ_s=integ)
+                          settle_s=settle, integ_s=integ, backward=bool(backward))
         duration = 0.3 + int(points) * (settle + integ) * (2 if backward else 1) + 0.1
-        path = save_bias_spectrum(w, "", v=cur["v"], i=cur["i"], didv=cur["didv"])
+        # the extra channels (Δf, amplitude, the retrace) exist only in a world with the
+        # electrostatic model; any other world's curve has none of these keys
+        extra = {k: np.asarray(cur[k], float) for k in _STS_EXTRA if k in cur}
+        path = save_bias_spectrum(w, "", v=cur["v"], i=cur["i"], didv=cur["didv"],
+                                  **({**extra, "z_offset_m": float(z_offset_nm) * 1e-9}
+                                     if w.kpfm is not None else {}))
         w.dats_saved.append(path)
         if w.sts_records:
             w.sts_records[-1]["path"] = path
         w._event("dat_saved", path=path, experiment="bias spectroscopy", idx=len(w.dats_saved),
                  sts_idx=w.sts_counter)
         name = Path(path).name
-        self.spectra[name] = {"name": name, "kind": "sts", "index": int(w.sts_counter),
-                              "tip_nm": [_r(w.tip_x * 1e9), _r(w.tip_y * 1e9)],
-                              "v": np.asarray(cur["v"], float), "i": np.asarray(cur["i"], float),
-                              "didv": np.asarray(cur["didv"], float), "t_s": self.used_s}
+        spec = {"name": name, "kind": "sts", "index": int(w.sts_counter),
+                "tip_nm": [_r(w.tip_x * 1e9), _r(w.tip_y * 1e9)],
+                "v": np.asarray(cur["v"], float), "i": np.asarray(cur["i"], float),
+                "didv": np.asarray(cur["didv"], float)}
+        spec.update(extra)
+        spec["t_s"] = self.used_s
+        self.spectra[name] = spec
         # the sweep's hazards: its largest field and its largest current dose (the measurement
         # above is the tip it started with; a change inside the sweep shows from the next one on)
-        w.tunnel_interval(duration, current_a=_peak(cur["i"]), bias_v=max(abs(float(v_start)), abs(float(v_end))))
+        w.tunnel_interval(duration, current_a=max(_peak(cur["i"]), _peak(extra["i_bwd"]) if "i_bwd" in extra else 0.0),
+                          bias_v=max(abs(float(v_start)), abs(float(v_end))))
         self._advance(duration)
         return {"spectrum": name, "points": int(points), "duration_s": _r(duration, 3)}
 
@@ -789,6 +802,10 @@ class Instrument:
             t = w.tip
             out["qplus"] = {"f0_hz": _r(t.qplus_f0_hz, 3), "k_n_per_m": _r(t.qplus_k_n_per_m, 3),
                             "q": _r(t.qplus_q, 1)}
+            if w.kpfm is not None:
+                # the controller's bandwidth is a setting the operator can read; the lag it causes is the
+                # thing to measure around
+                out["qplus"]["pll_bandwidth_hz"] = _r(w.pll.phas_bw_hz, 3)
         return out
 
     def list_data(self) -> dict:

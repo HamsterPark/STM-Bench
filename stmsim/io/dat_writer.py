@@ -107,20 +107,26 @@ def next_path(world, basename: str, default: str) -> Path:
     return Path(world.session_dir) / f"{base}{n:05d}.dat"
 
 
-def save_bias_spectrum(world, basename: str, *, v, i, didv=None, i_bwd=None) -> str:
+def save_bias_spectrum(world, basename: str, *, v, i, didv=None, i_bwd=None, df=None, amp=None,
+                       didv_bwd=None, df_bwd=None, z_offset_m=None) -> str:
+    """One bias sweep. ``df``/``amp``/``didv_bwd``/``df_bwd`` are the extra channels of a world with
+    the electrostatic model; ``z_offset_m`` is the offset the sweep was taken at. Left out, the
+    file is the one it has always been (the header's Z offset reads 0, a known limitation)."""
     header = common_header(world, experiment="bias spectroscopy")
     v = np.asarray(v, float)
     header.update({
         "Bias Spectroscopy>Sweep Start (V)": float(v[0]),
         "Bias Spectroscopy>Sweep End (V)": float(v[-1]),
         "Bias Spectroscopy>Num Pixel": int(v.size),
-        "Bias Spectroscopy>Z offset (m)": 0.0,
+        "Bias Spectroscopy>Z offset (m)": 0.0 if z_offset_m is None else float(z_offset_m),
         "Bias Spectroscopy>Z-controller hold": True,
         "Lock-in>Lock-in status": "ON" if world.lockin_on else "OFF",
         "Lock-in>Amplitude": world.lockin_amp_v,
         "Lock-in>Frequency (Hz)": world.lockin_freq_hz,
         "Lock-in>Modulated signal": "Bias (V)",
     })
+    if df is not None:
+        header.update(oscillation_header(world))
     names = ["Bias calc (V)", "Current (A)"]
     cols = [v, np.asarray(i, float)]
     if i_bwd is not None:
@@ -129,6 +135,18 @@ def save_bias_spectrum(world, basename: str, *, v, i, didv=None, i_bwd=None) -> 
     if didv is not None:
         names.append("LI Demod 1 X (A)")
         cols.append(np.asarray(didv, float) * (world.lockin_amp_v if world.lockin_on else 1e-3))
+    if didv_bwd is not None:
+        names.append("LI Demod 1 X [bwd] (A)")
+        cols.append(np.asarray(didv_bwd, float) * (world.lockin_amp_v if world.lockin_on else 1e-3))
+    if df is not None:
+        names.append("OC M1 Freq. Shift (Hz)")
+        cols.append(np.asarray(df, float))
+    if df_bwd is not None:
+        names.append("OC M1 Freq. Shift [bwd] (Hz)")
+        cols.append(np.asarray(df_bwd, float))
+    if amp is not None:
+        names.append("OC D1 Amplitude (m)")
+        cols.append(np.asarray(amp, float))
     path = next_path(world, basename, "Bias Spectroscopy")
     write_dat(path, header=header, names=names, columns=cols)
     return str(path)
