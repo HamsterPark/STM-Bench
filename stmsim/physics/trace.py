@@ -248,6 +248,9 @@ class _PathSurface:
 
     def __init__(self, surface, atoms: _Atoms, step_m: float, cov_blur: np.ndarray, direction: np.ndarray):
         self._surface = surface
+        # Tip.height_parts asks the surface it is given for ``nacl``: say it here, not through __getattr__,
+        # so that a path over NaCl islands cannot silently lose them (None in every other world)
+        self.nacl = surface.nacl
         self._atoms = atoms
         self._cov = np.asarray(cov_blur, float)
         # a straight edge or a smooth feature crossed along ``direction`` is blurred by the width

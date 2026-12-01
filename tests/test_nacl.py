@@ -193,3 +193,38 @@ def test_a_scan_across_an_island_edge_images_the_step(tmp_path):
     fr = inst.act("scan", center_x_nm=ex * 1e9, center_y_nm=ey * 1e9, size_nm=30.0, pixels=48, line_time_s=0.05)["frame"]
     z = inst.frame(fr)["array"]
     assert np.all(np.isfinite(z)) and np.ptp(z) > 0.2e-9
+
+
+def test_a_move_across_an_island_edge_shows_the_step_in_the_trace(tmp_path):
+    """Moves are traced through a path surface (trace._PathSurface), not the surface itself: it must carry
+    the islands. Feedback on, a move from bare metal onto the film: z_abs rises by h_app (0.30 nm at
+    0.1 V) on top of whatever the terraces between the two points do."""
+    from stmbench.instrument import Instrument
+    from stmsim.scenario import Scenario
+    from tests.test_kpfm_world import kpfm_scenario
+
+    inst = Instrument(Scenario.load(kpfm_scenario(tmp_path, paper=True, nacl=True)), 0, tmp_path / "o")
+    w = inst.world
+    lay = w.surface.nacl_layout()
+    ox, oy, _ = w.drift_offset(w.clock.sim())
+    reach = 0.4 * w.rig.xy_range_m[0]
+    found = None
+    for i in np.argsort(np.hypot(lay.cx, lay.cy)):
+        if lay.len_a[i] < 25e-9 or np.hypot(lay.cx[i], lay.cy[i]) > reach:
+            continue
+        c, s = math.cos(lay.phi[i]), math.sin(lay.phi[i])
+        out_ = (lay.cx[i] + (0.5 * lay.len_a[i] + 6e-9) * c, lay.cy[i] + (0.5 * lay.len_a[i] + 6e-9) * s)
+        in_ = (lay.cx[i] + (0.5 * lay.len_a[i] - 6e-9) * c, lay.cy[i] + (0.5 * lay.len_a[i] - 6e-9) * s)
+        if lay.chi(np.array([out_[0]]), np.array([out_[1]]))[0] < 1e-6 and lay.chi(np.array([in_[0]]), np.array([in_[1]]))[0] > 0.99:
+            found = (out_, in_)
+            break
+    assert found, "no island end with bare metal outside and film inside"
+    (x0, y0), (x1, y1) = found
+    inst.act("move_tip", x_nm=(x0 - ox) * 1e9, y_nm=(y0 - oy) * 1e9)
+    r = inst.act("move_tip", x_nm=(x1 - ox) * 1e9, y_nm=(y1 - oy) * 1e9, speed_nm_s=1.0)
+    tr = inst.spectrum(r["trace"])
+    assert tr["feedback"]
+    smooth = w.surface.height_smooth
+    terraces = float(smooth(np.array([x1]), np.array([y1]))[0] - smooth(np.array([x0]), np.array([y0]))[0])
+    step = float(np.mean(tr["z_abs"][-5:]) - np.mean(tr["z_abs"][:5])) - terraces
+    assert step == pytest.approx(0.30e-9, abs=0.04e-9)
