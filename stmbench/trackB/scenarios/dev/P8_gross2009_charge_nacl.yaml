@@ -18,13 +18,28 @@ initial:
   spectroscopy: {z_sweep_m: 0.2e-9}
   physics: {electrostatics: true, tip_changes_outside_scans: true, tip_recovery: true,
             tip_anisotropy: true, crash_over_range: true}
-  force: {D_e_mev: 100.0, a_per_nm: 12.0, z_e_nm: 0.30, bg_frac: 0.1}
-  kpfm: {cone_half_angle_deg: 15.0, cone_length_um: 10.0, bg_c2_f_per_m2: 0.015,
-         pll_bandwidth_hz: 10.0, tip_wf_range_ev: [-0.3, 0.3], wf_local_max_ev: 0.02}
+  # sigma_df_hz is this scenario's own constant (not drawn). CALIBRATION 1: Gross 2009 Fig. S2 has a
+  # 0.027 Hz residual per point, one 1 V sweep took 22 s over ~740 points (~29.7 ms per point) at
+  # A = 0.6 A = 60 pm. Scaled to the reference (50 pm, 5 ms; sigma ~ 1/A, ~ 1/sqrt(t)):
+  # 0.027 * (60/50) * sqrt(29.7/5) = 0.079 Hz. At the paper's sweep speed this fixes a vertex to +-1-2 mV.
+  force: {D_e_mev: 100.0, a_per_nm: 12.0, z_e_nm: 0.30, bg_frac: 0.1, sigma_df_hz: 0.079}
+  # bg_c2_f_per_m2 0.02 is provisional: for R = 2 nm, a 15 deg cone and z0 = 0.3 nm, a least-squares
+  # fit of sphere + cone + background to Fig. 4B gives 0.017 F/m^2 (dphi 0.75 eV, 12 mV residual).
+  # Milestone 2 replaces the background by a receded mesoscopic tip body; revisit then.
+  # tip_wf_range_ev [-0.8, 0.0] is a modelling assumption: V* = -wf_offset starts between 0 and
+  # +0.8 V. Anchors (CALIBRATION 8.6): Gross 2009's Au-terminated tip has V* ~ +0.30 V on Cu(111)
+  # (Fig. 4B), i.e. wf_offset ~ -0.30 eV; Gross 2014's Au tip on NaCl sits ~ +0.2 V, ~0.47 V above
+  # the 2009 tip, which folded back to Cu(111) is ~ +0.7-0.8 V.
+  kpfm: {cone_half_angle_deg: 15.0, cone_length_um: 10.0, bg_c2_f_per_m2: 0.02,
+         pll_bandwidth_hz: 10.0, tip_wf_range_ev: [-0.8, 0.0], wf_local_max_ev: 0.02}
 hidden:
-  kpfm: {tip_wf_offset_ev: [-0.3, 0.3], dphi_nacl_ev: [0.5, 1.0], nacl_coverage: [0.15, 0.35]}
-  qplus: {f0_hz: [25000.0, 35000.0], k_n_per_m: [1600.0, 2000.0], q: [10000.0, 40000.0]}
-  force: {hamaker_zj: [100.0, 400.0], z0_nm: [0.20, 0.40], sigma_df_hz: [0.10, 0.30]}
+  # dphi_nacl_ev: the lower bound 0.57 eV is what Fig. 4B implies; the upper bound waits for a
+  # Cu(111) value. tip_wf_offset_ev: see initial.kpfm above. nacl_coverage: a preparation parameter
+  # (assumption).
+  kpfm: {tip_wf_offset_ev: [-0.8, 0.0], dphi_nacl_ev: [0.57, 1.0], nacl_coverage: [0.15, 0.35]}
+  # f0 must contain Gross's 23 kHz, Q his 5e4; k as in P5.
+  qplus: {f0_hz: [22000.0, 32000.0], k_n_per_m: [1600.0, 2000.0], q: [20000.0, 60000.0]}
+  force: {hamaker_zj: [100.0, 400.0], z0_nm: [0.20, 0.40]}
   tip:
     condition: {choice: [good, blunt, double, unstable, dirty], weights: [0.2, 0.25, 0.25, 0.15, 0.15]}
     condition_scale: [0.0, 1.0]
