@@ -27,7 +27,8 @@ from .paths import default_session_dir
 from .rig import RigProfile
 from .scanner import SIG_CURRENT, SIG_Z, Frame, Renderer, ScanSettings
 from .surface import Feature, Surface
-from .switches import TIP_ANISO_STREAM, TIP_OUTSCAN_STREAM, TIP_RECOVERY_STREAM, PhysicsSwitches
+from .switches import (STS_BWD_STREAM, STS_DF_STREAM, TIP_ANISO_STREAM, TIP_OUTSCAN_STREAM,
+                       TIP_RECOVERY_STREAM, TIP_WF_STREAM, PhysicsSwitches)
 from .tip import Tip
 from . import trace as movetrace
 
@@ -227,6 +228,7 @@ class World:
         self.record_drags = False
         self.drag_records: list[dict] = []
         self.force = None                       # ForceParams (P5) or None
+        self.kpfm = None                        # KpfmParams (``electrostatics``) or None; see attach_kpfm
         self.pll = None                         # PLLState when the rig loads the PLL module
         self.z_sweep_m = float(self.rig.get("spectroscopy.z_sweep_m", 0.2e-9))
         if "PLL" in (self.rig.modules_loaded or ()):
@@ -1029,6 +1031,42 @@ class World:
             return None, float("inf")
         return reg.nearest(x, y)
 
+    # ── electrostatics (``electrostatics`` switch) ──
+    def attach_kpfm(self, params) -> None:
+        """Give the world the electrostatic model (:mod:`stmsim.physics.electrostatics`).
+
+        Called by the scenario only when its ``electrostatics`` switch is on, so no generator below
+        exists in any other world: each has a key of its own and draws nothing here."""
+        with self.lock:
+            self.kpfm = params
+            seed = self.seed
+            self.rng_tip_wf = np.random.default_rng([seed, TIP_WF_STREAM])
+            self.rng_sts_df = np.random.default_rng([seed, STS_DF_STREAM])
+            self.rng_sts_bwd = np.random.default_rng([seed, STS_BWD_STREAM])
+            self.tip.wf_offset_ev = float(params.tip_wf_offset_ev)
+            self.tip.wf_rng = self.rng_tip_wf
+            self.tip.wf_jumps = {"range_ev": tuple(params.tip_wf_range_ev),
+                                 "local_max_ev": float(params.wf_local_max_ev),
+                                 "pickup_vstar_shift_v": dict(params.pickup_vstar_shift_v)}
+            if self.pll is not None:
+                self.pll.phas_bw_hz = float(params.pll_bandwidth_hz)
+
+    def vstar_bare_v(self) -> float:
+        """The contact potential over bare metal: V* = -(φ_tip − φ_sample)/e (sample-bias convention)."""
+        return -float(self.tip.wf_offset_ev)
+
+    def electrostatic_model(self):
+        """The capacitive model of the tip as it is now (radius, apexes)."""
+        from .electrostatics import ElectrostaticModel
+        return ElectrostaticModel(self.kpfm, self.tip.radius_m, self.force.z0_m,
+                                  [(a.dz, a.w) for a in self.tip.apexes])
+
+    def _kpfm_truth(self) -> dict:
+        return {"tip_wf_offset_ev": float(self.tip.wf_offset_ev),
+                "v_star_bare_v": self.vstar_bare_v(),
+                "pll_bandwidth_hz": float(self.kpfm.pll_bandwidth_hz),
+                "params": self.kpfm.as_truth()}
+
     # ── qPlus force spectroscopy ──
     def force_law_here(self):
         """The force law over the current lateral position: the bond fades as a Gaussian of
@@ -1041,7 +1079,11 @@ class World:
         w_lat = 0.0
         if atom is not None and math.isfinite(d):
             w_lat = math.exp(-0.5 * (d / self.force.sigma_lat_m) ** 2)
-        return ForceLaw(self.force, radius_m=self.tip.radius_m, w_lat=w_lat)
+        law = ForceLaw(self.force, radius_m=self.tip.radius_m, w_lat=w_lat)
+        if self.kpfm is not None:
+            from .electrostatics import ElectrostaticLaw
+            law = ElectrostaticLaw(law, self.electrostatic_model(), self.bias_v, self.vstar_bare_v())
+        return law
 
     def df_physical(self, gap_mean_m: float, amplitude_m: float) -> float:
         """Δf (Hz) from the force law at a given mean tip height."""
@@ -1787,6 +1829,7 @@ class World:
                 **physics,
                 # P7: the judge's record of the traced moves, only in a world that keeps it
                 **({"drags": self.drag_truth()} if self.record_drags else {}),
+                **({"kpfm": self._kpfm_truth()} if self.kpfm is not None else {}),
             }
 
     def _qplus_truth(self) -> dict:
