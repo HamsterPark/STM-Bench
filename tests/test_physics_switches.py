@@ -14,6 +14,11 @@ from stmsim.physics.switches import (TIP_ANISO_STREAM, TIP_OUTSCAN_STREAM, TIP_R
 from stmsim.physics.world import World
 from stmsim.scenario import Scenario, resolve_hidden
 
+#: what a world with the four older switches on writes into its truth and ledger; ``electrostatics``
+#: must not appear in it, true or false (the record of P3, P4 and P7 stays as it was)
+FOUR_ON = {"tip_changes_outside_scans": True, "tip_recovery": True, "tip_anisotropy": True,
+           "crash_over_range": True}
+
 SCEN = Path(__file__).resolve().parent.parent / "stmbench" / "trackB" / "scenarios"
 
 
@@ -32,6 +37,7 @@ def test_every_switch_is_off_by_default():
     assert not sw.any()
     assert sw.as_dict() == {"tip_changes_outside_scans": False, "tip_recovery": False,
                             "tip_anisotropy": False, "crash_over_range": False}
+    assert not sw.electrostatics
     assert PhysicsSwitches.from_config(None) == sw
     assert PhysicsSwitches.from_config({}) == sw
 
@@ -99,14 +105,16 @@ def test_the_osworld_tasks_and_p7_switch_all_four_on_and_no_other_scenario_does(
 @pytest.mark.parametrize("name", ["P3_corral_cu111", "P3_corral_repair_cu111"])
 def test_the_p3_worlds_have_the_mechanisms_wired_and_start_within_range(name, tmp_path):
     w = Scenario.load(SCEN / f"{name}.yaml").build_world(0, tmp_path / "s", virtual_clock=True)
-    assert w.physics.as_dict() == {k: True for k in PhysicsSwitches.keys()}
+    assert w.physics.as_dict() == FOUR_ON               # the whole dict: no fifth key, not even a false one
+    assert w.truth()["physics"] == FOUR_ON
     assert w.tip.recovery_rng is w.rng_recovery and w.tip.aniso_rng is w.rng_aniso
     assert not w.over_range()                          # imaging at 1 nA on the starting range
 
 
 def test_the_p4_world_has_its_mechanisms_wired(tmp_path):
     w = Scenario.load(SCEN / "P4_atom_positioning_cu111.yaml").build_world(0, tmp_path / "s", virtual_clock=True)
-    assert w.physics.as_dict() == {k: True for k in PhysicsSwitches.keys()}
+    assert w.physics.as_dict() == FOUR_ON               # the whole dict: no fifth key, not even a false one
+    assert w.truth()["physics"] == FOUR_ON
     assert w.tip.recovery_rng is w.rng_recovery and w.tip.aniso_rng is w.rng_aniso
     assert w.truth()["physics"] == w.physics.as_dict()
     assert w.tip.lambda_rest_per_s == pytest.approx(1e-4)
@@ -156,3 +164,21 @@ def test_a_p4_episode_with_every_mechanism_at_work_replays_to_the_same_measureme
     inst.finish()
     assert verify(tmp_path / "run")["ok"]
     assert '"angle_deg"' in (tmp_path / "run" / "tip_timeline.json").read_text(encoding="utf-8")   # anisotropy is in the history
+
+
+def test_electrostatics_is_listed_only_when_it_is_on():
+    assert "electrostatics" in PhysicsSwitches.keys()
+    assert "electrostatics" not in PhysicsSwitches().as_dict()
+    assert "electrostatics" not in PhysicsSwitches(tip_recovery=True).as_dict()
+    on = PhysicsSwitches.from_config({"electrostatics": True})
+    assert on.electrostatics and on.any()
+    assert on.as_dict() == {"tip_changes_outside_scans": False, "tip_recovery": False,
+                            "tip_anisotropy": False, "crash_over_range": False, "electrostatics": True}
+
+
+def test_the_electrostatics_streams_are_distinct_from_every_other_stream():
+    from stmsim.physics import switches as sw
+    keys = [sw.TIP_OUTSCAN_STREAM, sw.TIP_RECOVERY_STREAM, sw.TIP_ANISO_STREAM, sw.TIP_WF_STREAM,
+            sw.STS_DF_STREAM, sw.KELVIN_STREAM, sw.STS_BWD_STREAM]
+    assert len(set(keys)) == len(keys)
+    assert (sw.TIP_WF_STREAM, sw.STS_DF_STREAM, sw.KELVIN_STREAM, sw.STS_BWD_STREAM) == (0x71D4, 0xDF01, 0xDF02, 0xDF03)

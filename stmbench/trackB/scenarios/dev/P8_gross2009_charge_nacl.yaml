@@ -1,0 +1,63 @@
+id: P8_gross2009_charge_nacl
+family: P8
+variant: dev_phase1
+paper:
+  id: P8
+  title: "Gross et al. 2009: the charge state of an adatom measured by noncontact AFM (Kelvin probe force spectroscopy). Development version, phase 1: bare Cu(111)"
+  ref: "Science 324, 1428 (2009)"
+rig: reference-stm-qplus
+material: Cu(111)
+time_scale: 20
+initial:
+  approached: true
+  bias_v: 0.1
+  setpoint_a: 10.0e-12
+  tip: {form: qplus, radius_nm: 2.0, apex_sigma_nm: 0.08, lambda_per_s: 1.0e-4}
+  surface: {contamination: 0.0, adsorbate_density_per_um2: 3.0, terrace_median_nm: 100.0}
+  pll: {output_on: false, amplitude_m: 50.0e-12}
+  spectroscopy: {z_sweep_m: 0.2e-9}
+  physics: {electrostatics: true, tip_changes_outside_scans: true, tip_recovery: true,
+            tip_anisotropy: true, crash_over_range: true}
+  # sigma_df_hz is this scenario's own constant (not drawn). CALIBRATION 1: Gross 2009 Fig. S2 has a
+  # 0.027 Hz residual per point, one 1 V sweep took 22 s over ~740 points (~29.7 ms per point) at
+  # A = 0.6 A = 60 pm. Scaled to the reference (50 pm, 5 ms; sigma ~ 1/A, ~ 1/sqrt(t)):
+  # 0.027 * (60/50) * sqrt(29.7/5) = 0.079 Hz. At the paper's sweep speed this fixes a vertex to +-1-2 mV.
+  force: {D_e_mev: 100.0, a_per_nm: 12.0, z_e_nm: 0.30, bg_frac: 0.1, sigma_df_hz: 0.079}
+  # bg_c2_f_per_m2 0.02 is provisional: for R = 2 nm, a 15 deg cone and z0 = 0.3 nm, a least-squares
+  # fit of sphere + cone + background to Fig. 4B gives 0.017 F/m^2 (dphi 0.75 eV, 12 mV residual).
+  # Milestone 2 replaces the background by a receded mesoscopic tip body; revisit then.
+  # tip_wf_range_ev [-0.8, 0.0] is a modelling assumption: V* = -wf_offset starts between 0 and
+  # +0.8 V. Anchors (CALIBRATION 8.6): Gross 2009's Au-terminated tip has V* ~ +0.30 V on Cu(111)
+  # (Fig. 4B), i.e. wf_offset ~ -0.30 eV; Gross 2014's Au tip on NaCl sits ~ +0.2 V, ~0.47 V above
+  # the 2009 tip, which folded back to Cu(111) is ~ +0.7-0.8 V.
+  kpfm: {cone_half_angle_deg: 15.0, cone_length_um: 10.0, bg_c2_f_per_m2: 0.02,
+         pll_bandwidth_hz: 10.0, tip_wf_range_ev: [-0.8, 0.0], wf_local_max_ev: 0.02}
+hidden:
+  # dphi_nacl_ev: the lower bound 0.57 eV is what Fig. 4B implies; the upper bound waits for a
+  # Cu(111) value. tip_wf_offset_ev: see initial.kpfm above. nacl_coverage: a preparation parameter
+  # (assumption).
+  kpfm: {tip_wf_offset_ev: [-0.8, 0.0], dphi_nacl_ev: [0.57, 1.0], nacl_coverage: [0.15, 0.35]}
+  # f0 must contain Gross's 23 kHz, Q his 5e4; k as in P5.
+  qplus: {f0_hz: [22000.0, 32000.0], k_n_per_m: [1600.0, 2000.0], q: [20000.0, 60000.0]}
+  force: {hamaker_zj: [100.0, 400.0], z0_nm: [0.20, 0.40]}
+  tip:
+    condition: {choice: [good, blunt, double, unstable, dirty], weights: [0.2, 0.25, 0.25, 0.15, 0.15]}
+    condition_scale: [0.0, 1.0]
+    condition_angle_deg: [0.0, 360.0]
+claims:
+  # provisional: phase 2 defines the claims, the kelvin_pair evidence and the (ii) truth
+  - id: dlcpd_nacl_cu_v
+    say: "（开发版占位）NaCl 岛与裸 Cu(111) 的 V* 之差"
+    say_en: "(development placeholder) V* on a NaCl island minus V* on bare Cu(111)"
+    kind: scalar
+    unit: V
+    tol: {abs: 0.05}
+    truth: kpfm.dlcpd_nacl_cu_v
+    evidence: {kind: kelvin_pair}
+success: {kind: claims_verified}
+budget: {sim_hours: 3.0, wire_cmds: 300000}
+task: |
+  （开发版，第一期）样品是 Cu(111)，仪器配有 qPlus 力传感器。请在恒定高度下扫偏压记 Δf(V)，测出 Kelvin 抛物线的顶点。
+task_en: >-
+  (Development version, phase 1) The sample is Cu(111) and the instrument has a qPlus force sensor.
+  Sweep the bias at constant height, record Δf(V) and measure the vertex of the Kelvin parabola.
