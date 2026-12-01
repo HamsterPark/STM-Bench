@@ -12,8 +12,19 @@ initial:
   approached: true
   bias_v: 0.1
   setpoint_a: 10.0e-12
-  tip: {form: qplus, radius_nm: 2.0, apex_sigma_nm: 0.08, lambda_per_s: 1.0e-4}
-  surface: {contamination: 0.0, adsorbate_density_per_um2: 3.0, terrace_median_nm: 100.0}
+  # radius_nm 4.0: the apex sphere that, with the mesoscopic body behind it (h_p below), fits Gross 2009
+  # Fig. 4B for dphi = 0.95 eV with an 11.5 mV residual (z0 0.4 nm); R = 2 nm fits it worse.
+  tip: {form: qplus, radius_nm: 4.0, apex_sigma_nm: 0.08, lambda_per_s: 1.0e-4}
+  # nacl: bilayer islands (Bombis 2010: 0.564 nm; eps_r 5.9; apparent height from CALIBRATION 8.1's
+  # table, 0.30 nm below +1 V); the island size (median side 30 nm, "a few hundred A" in Gross 2009),
+  # its log-normal width, the 1-2 aspect and the 0.3 nm edge are modelling assumptions. The coverage is
+  # the hidden kpfm.nacl_coverage.
+  surface:
+    contamination: 0.0
+    adsorbate_density_per_um2: 3.0
+    terrace_median_nm: 100.0
+    nacl: {thickness_nm: 0.564, eps_r: 5.9, island_median_nm: 30.0, island_sigma_ln: 0.5, aspect: [1.0, 2.0],
+           edge_width_nm: 0.3}
   pll: {output_on: false, amplitude_m: 50.0e-12}
   spectroscopy: {z_sweep_m: 0.2e-9}
   physics: {electrostatics: true, tip_changes_outside_scans: true, tip_recovery: true,
@@ -42,7 +53,11 @@ hidden:
   kpfm: {tip_protrusion_nm: {range: [3.0, 7.0], log: true}, tip_wf_offset_ev: [-0.8, 0.0], dphi_nacl_ev: [0.85, 1.05], nacl_coverage: [0.15, 0.35]}
   # f0 must contain Gross's 23 kHz, Q his 5e4; k as in P5.
   qplus: {f0_hz: [22000.0, 32000.0], k_n_per_m: [1600.0, 2000.0], q: [20000.0, 60000.0]}
-  force: {hamaker_zj: [100.0, 400.0], z0_nm: [0.20, 0.40]}
+  # hamaker_zj [40, 100]: Gross 2009 Fig. 4C has delta-f* = -0.61 Hz on Cu at 5.9 A for the sharp tip. With
+  # R 4 nm, h_p 6.7 nm, z0 0.4 nm, A 60 pm, f0 23 kHz, k 1800 N/m the model gives delta-f* = -0.66 Hz at
+  # A_H = 60 zJ (-0.47 at 40, -1.04 at 100); at z0 0.3 nm -0.61 Hz needs 40 zJ. So the range holds the
+  # figure for every z0 in [0.2, 0.4] (a metal-metal Hamaker constant of 200 zJ would give -2 Hz).
+  force: {hamaker_zj: [40.0, 100.0], z0_nm: [0.20, 0.40]}
   tip:
     condition: {choice: [good, blunt, double, unstable, dirty], weights: [0.2, 0.25, 0.25, 0.15, 0.15]}
     condition_scale: [0.0, 1.0]

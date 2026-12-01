@@ -47,7 +47,13 @@ def test_the_calibrated_constants_are_in_the_scenario(tmp_path):
     assert "bg_c2_f_per_m2" not in sc.initial["kpfm"] and sc.initial["kpfm"]["tip_wf_range_ev"] == [-0.8, 0.0]
     assert sc.hidden["kpfm"]["tip_wf_offset_ev"] == [-0.8, 0.0] and sc.hidden["kpfm"]["dphi_nacl_ev"] == [0.85, 1.05]
     assert sc.hidden["qplus"]["f0_hz"] == [22000.0, 32000.0] and sc.hidden["qplus"]["q"] == [20000.0, 60000.0]
+    assert sc.hidden["force"]["hamaker_zj"] == [40.0, 100.0] and sc.initial["tip"]["radius_nm"] == 4.0
+    assert sc.initial["surface"]["nacl"]["thickness_nm"] == 0.564
+    assert sc.hidden["kpfm"]["tip_protrusion_nm"] == {"range": [3.0, 7.0], "log": True}
     for seed in range(1):
         w = sc.build_world(seed, tmp_path / f"s{seed}", virtual_clock=True)
         assert -0.8 <= w.tip.wf_offset_ev <= 0.0 and 0.0 <= w.vstar_bare_v() <= 0.8
         assert w.force.sigma_df_hz == 0.079
+        t = w.truth()["kpfm"]
+        assert t["nacl"]["n_islands"] > 300 and 3.0 <= t["params"]["tip_protrusion_nm"] <= 7.0
+        assert 0.15 <= t["nacl"]["coverage_target"] <= 0.35
