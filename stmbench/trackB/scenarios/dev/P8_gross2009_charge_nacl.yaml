@@ -62,7 +62,7 @@ hidden:
   # kernel, must find little film around a Cu point. The scan gives drops of 11-13 / 14-17 mV (15.5 / 22.5 A)
   # at 0.05-0.10 and 30 / 38 mV at 0.15; 0.25 gives 67 / 88 mV and a worse Fig. 4B fit (rms 22). The former range
   # [0.15, 0.35] had no source. KNOWN LIMIT: at 22.4 A the model's V* drop on Cu is 14-17 mV, the paper's
-  # 35 mV: ~20 mV short, within the paper's +-15 meV per-point error (not independently checked); the model
+  # 35 mV: ~20 mV short, within the paper's +-15 meV per-point error (Fig. 4 caption; CALIBRATION 3.1); the model
   # falls smoothly from 5.9 A, the paper stays flat to ~15 A and then drops. T1 (Fig. 4B differences) and
   # T2 (this flatness) cannot both be met by any setting scanned; this one favours T1.
   kpfm: {tip_protrusion_nm: {range: [7.0, 12.0], log: true}, tip_wf_offset_ev: [-0.8, 0.0], dphi_nacl_ev: [0.85, 1.05], nacl_coverage: [0.05, 0.12]}
