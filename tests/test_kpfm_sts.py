@@ -184,3 +184,15 @@ def test_the_model_truth_in_the_event_matches_a_noiseless_unlagged_sweep_and_sta
     w.pll.set_output(False, w.clock.wall())
     w.sts_curve(-0.6, 0.6, 20, settle_s=0.005, integ_s=0.005)
     assert "vstar_model_v" not in w.events[-1]            # no oscillation, no Δf, no model truth
+
+
+def test_a_contact_sweep_schedules_the_loops_transient_when_feedback_is_on(tmp_path):
+    w = ready(tmp_path)
+    assert w.zctrl.on
+    w.transients.clear()
+    w.sts_curve(-0.3, 0.3, 40, z_offset_m=-0.5e-9, settle_s=0.005, integ_s=0.005)
+    assert [t.label for t in w.transients].count("sts_contact") == 1
+    w.zctrl.on = False
+    w.transients.clear()
+    w.sts_curve(-0.3, 0.3, 40, z_offset_m=-0.5e-9, settle_s=0.005, integ_s=0.005)
+    assert all(t.label != "sts_contact" for t in w.transients)
