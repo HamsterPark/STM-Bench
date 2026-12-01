@@ -397,6 +397,11 @@ P3、P3 修补版、P5 和关了开关的 P4，seed 0、1，同一串 37 个动�
    一直伸到接触：`World.equilibrium_gap` 返回接触，电流读钳位值。进入这个状态撞针一次（严重度 2），在其中扫描
    或移动再"犁"一次（严重度 1），期间不抓、不拖原子。参考解先升量程再升设定点，从不进入这个状态（有测试）。
 
+**第五个开关 `electrostatics`（2026-12-01，P8 开发中，见 9.13）。** 不是针尖物理，是 KPFM 的静电力，只有
+`scenarios/dev/` 里的 P8 开发版打开。`PhysicsSwitches.as_dict()` 照旧只列上面四个键，第五个键只在为真时才列：
+`truth()` 在任一开关打开时写入 `as_dict()`，若照常列出全部键，P3、P4、P7 的真值和账本就会多出
+`"electrostatics": false`。P3、P4 的布线测试因此改成和明确写出的四键字典整体相等，第五个键以 false 混进来也会失败。
+
 **移动轨迹取代跳数。** 真实仪器不数跳数：操作者在针尖移动时记下针尖高度和电流，从曲线里读原子跳没跳（拉动
 模式的锯齿）。现在每次 `move_tip`（拖动或导航、反馈开或关、已退针）都记一条轨迹（`stmsim/physics/trace.py`），
 像谱一样保存：`list_data` 里 `kind: "move"`，数组 `t`、`dist`、`z_abs`、`i`，会话目录里的 `Move-Trace*.dat`，
@@ -1270,6 +1275,11 @@ max 0.253 nm，形状是「吸附到相邻 FFT 分箱」的长尾：120 nm 窗�
     控制器协议那一侧的 `spectr_module` 在 `bwd` 打开时返回一行 `Current [bwd]`，但它只是正向电流倒序再乘 2% 噪声，
     不是回程测量，也不进 `.dat`。
   - 冻结期间不改，评测后二选一：真的记下回程，或不再多计时间。
+  - P8 开发版（`electrostatics` 打开，9.13）已经真的记下回程：数组 `i_bwd`、`didv_bwd`、`df_bwd`。别的场景不变。
+- **偏压谱 `.dat` 头里的 `Bias Spectroscopy>Z offset (m)` 总写 0，不管谱是在哪个 Z 偏移上测的（2026-12-01 记下）。**
+  - 智能体设的偏移只在动作参数和事件 `z_off_m` 里。
+  - 现有场景不修：v1、v2 已冻结，改了就破坏零影响。由 4a 列进 v3 的已知问题。
+  - P8 开发版（`electrostatics` 打开）写的是实际偏移。
 - **带位置的声明以 frame 字段为引用。**
   - 对 `frame_covers`，以及不给点的 `frame_covers_after`，判分把声明 `frame` 字段里那一帧算作已引用
     （`claims.check_evidence` → `placing_frame`），不看它在不在证据列表里；证据列表为空而 `frame` 字段指向合格帧，照样通过。
@@ -2123,6 +2133,81 @@ wire_cmds 400000 → 670000，同比放大）：口径是预算约为无真值�
 - 钝尖在 dI/dV 图里不降衬度（§9.3 的已知限制），所以"钝 18/18、10/10"不说明基线扛得住钝针降低的衬度；参考解照样先修钝针。
 - dI/dV 图的判据 `near_nm` 仍在帧心、按针尖中心算（§9.3 待定的后续）；P2 的图心离台阶 7–8 nm，规则是 10 nm，差一个尖端偏移不碍事。
 - 倾斜修正用的斜率含帧内残余漂移的剪切，没有扣；补偿没开或没跟上时，修正会偏。
+
+### 9.13 P8（Gross 2009）第一期 M1：Kelvin 抛物线、PLL 滞后与回扫（2026-12-01，开发中）
+
+用户 12-01 定"做 KPFM"，只加一道题 P8（Gross et al., Science 324, 1428, 2009），分两期。第一期是 NaCl 岛对裸 Cu(111)；
+M1 是裸 Cu 上的部分。设计页和校准表不在仓库里，在维护者的工作目录，由 2c 读原文和补充材料写成。场景 ID 定为
+`P8_gross2009_charge_nacl`，开发版放在 `stmbench/trackB/scenarios/dev/`：现有代码和测试只对正式目录做非递归的 glob，
+所以控制台、cli 和按场景遍历的测试都看不到它。`Instrument` 在正式目录找不到名字时再查 `dev/`；`grade.py` 和
+`replay/truth_view.py` 还不查（已知）。P8 的隐藏抽取等第二期定稿才冻结。
+
+**开关与零影响。**
+- `electrostatics`（第五个开关）关着时，新代码一行不走：不建模型、不建流、不加数组、事件字段、真值键和快照键，
+  也不做 `+0.0` 一类运算。
+- 新机制各用自己的流，只在开关开时才建：
+  - `[seed, 0x71D4]`：针尖功函数的跳变；
+  - `[seed, 0xDF01]`：正扫的 Δf 噪声和跳变；
+  - `[seed, 0xDF03]`：回扫的全部噪声；
+  - `0xDF02` 留给 Kelvin 环。
+- `HIDDEN_SCHEMA` 只加了 `kpfm` 一个块；两份装置配置不动；`api_version` 留 2，因为动作和回复都没变，新数组和新
+  字段只出现在开关开着的世界里。
+- 证明靠金标准摘要：7 个论文场景加 11 个 B 场景，种子 0–4；论文场景跑一段 29 个动作的固定脚本，比对回复、全部
+  数组、事件、针尖事件、真值、账本和 `verify` 重放。khwu 上的基线是作业 72588（代码 1014df2）。
+
+**静电力**（`stmsim/physics/electrostatics.py`）。按样品偏压的惯例，F = ½Σⱼ C′ⱼ(d)(V − V\*ⱼ)²，d = 最近点间隙 + z0，
+V\* = (φ_样品 − φ_针尖)/e。三项电容：
+- 截断的近邻近似球：C′ = −2πε₀R/d · s/(1+s)，s = R cos²θ/(2d)，多个尖端按权重相加；
+- Hudlet 1998 的锥；
+- 常数曲率的背景，是暂定值，M2 换成缩在后面的介观针体。
+
+力按矩 M0、M1、M2 来写，M2 可以给每一项接上随距离变的平均 V\*。现有大振幅 Δf 积分对力是线性的，所以 Δf(V) 严格
+是抛物线：Δf = Δf_base + D0·V² − 2·D1·V + D2，其中 Dᵢ 是力 Mᵢ/2 的 Δf；顶点 D1/D0，曲率 D0。
+- 第二期判分用的 (ii) 类真值：`expected_kelvin()` 给出无噪声、无滞后的 V\*、Δf\* 和曲率。在振时写进 sts 事件的
+  `vstar_model_v`、`dfstar_model_hz`、`curv_model_hz_v2`，只进账本。
+- `force_law_here` 在有模型时包一层，所以 z 谱、`df_now` 和 PLL 开振时的自动定中心都带上静电项。
+- sts 的 Δf 取绝对物理值，和 z 谱一样，不减 PLL 的中心频率。
+
+**针尖功函数。**
+- 开局偏移从隐藏块抽。V\*_裸 Cu = −偏移，范围 0 到 +0.8 V。锚点是 Gross 2009 图 4B 里 Au 末端针尖的 +0.30 V；
+  上沿由 Gross 2014 推出。
+- 跳变按事件类型：
+  - 整体换针（撞针、脉冲重塑或毁坏、深戳成簇、成坑或振铃）：在开局范围里重抽；
+  - 拾取原子：按种类移动 V\*，放下时精确复原；
+  - 其余局部重排：±20 mV 以内。
+- 这些都是建模假设：文献只有个例，没有分布。快照里的 `wf_offset_ev` 只在开关开时出现。
+
+**偏压谱。** 开关开时走 `World._sts_curve_kpfm`，原来的 `sts_curve` 函数体一字未动。
+- 正扫照原来的抽数顺序。
+- 在振时多记 `df`、`amp`，电流乘 I₀(2κA)，和 z 谱一样。
+- `backward=true` 时真的记回扫：`i_bwd`、`didv_bwd`、`df_bwd`，按偏压对齐。回扫噪声全部来自 0xDF03（4a 要求）：
+  要不要回扫，不改变之后任何一条谱的抽数。
+- Δf 先过 PLL 的一阶滞后，再加噪声：
+  - τ = 1/(2π·BW)，BW 取 10 Hz（Schuler 学位论文 p. 28 的上限）；
+  - 每点读数是积分窗内的闭式平均，正扫的状态接到回扫；
+  - 扫速 dV/dt 时，顶点偏 τ·dV/dt。原文单程 1 V 用 22 s（补充材料图 S2），只偏 0.7 mV；动作的缺省值（200 点、
+    5+5 ms）扫 ±0.5 V 时偏 8 mV。不把正反扫平均当作补救办法，原文也只扫单程。
+- Δf 噪声是 P8 自己的常数 `initial.force.sigma_df_hz = 0.079 Hz`（50 pm、5 ms）。它由图 S2 每点 0.027 Hz、约 29.7 ms、
+  A 0.6 Å 按现有缩放折算而来；照原文的扫速，一条扫描定顶点 ±1–2 mV。P5 和全局都不动。
+- 接触（振荡的最近点碰到表面）时照 z 谱处理：戳针、Δf 读大值，反馈开着时排瞬态。
+- sts 事件在原有字段之后，按第二期 `kelvin_pair` 证据的需要加：
+  - 高度参照：`feedback_on`、`z_n_m`；
+  - 时长：`duration_s`；
+  - 测量方式：`oscillating`、`amplitude_m`、`backward`、`settle_s`、`integ_s`、`pll_bw_hz`、`contact`；
+  - 只进账本的 `gap_m` 和上面三个模型值。
+- 真值字段不进动作回复、`spectrum()`、`.dat` 的头和列，有测试。
+- `info()` 在开关开时报 PLL 带宽。
+
+**已知限制。**
+- 线协议的 BiasSpectr 没改：P8 世界走它只出正扫，没有 Δf 通道，它的 `[bwd]` 列仍是正扫倒序加噪声。
+- 回扫的噪声模型复制参数，不复制待发的尖峰和电报噪声的电平。
+- 截断球和 Hudlet 锥是两个近似相加，相接处可能重复计数，留到 M2 对图 4B 校准时一并处理。
+- 曲率比原文小：R = 2 nm、50 pm 时，最近点 0.5 nm 处约 0.7 Hz/V²，原文图 3 的针尖在 5.8 Å 处是 1.95 Hz/V²。
+  M2 的尖锐度（介观针体）会把钝针的曲率提上来。
+
+**验证。** 本机跑了只建一个小世界的单元测试，khwu 上跑金标准比对和整套测试（作业号随 M1 交付记在这里）。量级核对：
+- seed 0 的裸 Cu 上，正反扫平均的顶点与真值差 7 mV，统计误差约 6 mV；
+- 无噪声时，单向的滞后偏移与 τ·dV/dt 一致到 0.01 %。
 
 ## 10. 复用清单
 - MAST：`mast.io.nanonis_files`（reader 真源）、`test_frame_corrugation.py:41-65`（writer 样板）、`core/nanonis_patch.py`（协议 + 覆盖表 + 错误段）、`working-memory/NanonisClass_upstream.py` + `06_…reference.md`（spec 源）、`monitoring/pump.py`（Osci2T 序列 + `check_timebase_table`）、`knowledge/fault_diagnosis.py`（故障 schema）、`core/tip_conditioning_policy.py`（包络 + `_sources` 真值分层标签）、`core/noble_tip_workflow.py` + `tip_reference_calibration.txt`（转移数字）、`api/bootstrap.py` / `tools/skill_coverage_campaign.py`（无头范本）、`agentruntime/{ic_assembly,loop,pause,sse}.py`、`vision/*`（尺子 + 基线）、MAST 的测试记录（人工版任务定义）、`docs/v2/talks/repro/scan_corpus.py`（批跑检测器）。
