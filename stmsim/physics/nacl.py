@@ -19,6 +19,14 @@ from it and the current needs no further correction (the decay ratio of the film
 κ_film/κ_vac = 1 − h_app/t ≈ 0.45 at low bias, CALIBRATION 8.1). The apparent height rises with bias
 as the tip's Fermi level reaches the film's conduction band.
 
+**Which way the current goes.** The film's apparent height ``h_app`` is *positive* at low bias: at constant
+current the tip rises over an island. Seen the other way, at one fixed tip height (relative to the metal) an
+island is a *current rise*, by exp(2 κ h_app) (the film replaces part of the vacuum gap by a medium that
+decays more slowly: exp(2 (κ_vac − κ_film) t) = exp(2 κ h_app) since h_app = t (1 − κ_film/κ_vac)); a
+constant-height image shows an island bright. At constant current the apex is also *closer* to the film's
+top than to the metal it left, by t − h_app. Do not read "an island lowers the current" into the positive
+apparent height.
+
 **Forces** (only where the electrostatic model is attached): the van der Waals force is measured from
 the metal plane, the short-range chemical force from the film's top (:class:`IslandForceLaw`).
 
@@ -28,6 +36,13 @@ is read off Ag(100) data (CALIBRATION 8.1) and moved to Cu(111), a modelling ass
 end values outside −4…+4 V (assumption); the island size (median 30 nm: Gross 2009 shows islands
 "of a few hundred Å"), the log-normal width 0.5, the 1…2 aspect and the 0.3 nm edge scale are
 modelling assumptions.
+
+ε_r = 5.9 is the bulk static dielectric constant: the Kelvin force is a DC and kHz electrostatic force and
+the ions' polarisation follows it. Another reading exists: Ploigt's thesis (Table 2.1) fits an effective ε of
+the NaCl film from field-emission resonances, 2.0, 3.2 and 3.5 for 1, 2 and 3 ML; that is a quantity of a
+tunnelling-barrier model and not necessarily the one the capacitance needs. With 3.2 the film's t/ε_r term
+would be about 0.08 nm larger (0.176 against 0.096 nm) and the dielectric effect on the tip's weight
+correspondingly smaller. Kept at 5.9; listed as uncertain in the M2 report.
 """
 from __future__ import annotations
 
