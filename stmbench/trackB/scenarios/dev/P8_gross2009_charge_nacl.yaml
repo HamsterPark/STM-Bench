@@ -33,10 +33,12 @@ initial:
   kpfm: {cone_half_angle_deg: 15.0, cone_length_um: 10.0, bg_c2_f_per_m2: 0.02,
          pll_bandwidth_hz: 10.0, tip_wf_range_ev: [-0.8, 0.0], wf_local_max_ev: 0.02}
 hidden:
-  # dphi_nacl_ev: the lower bound 0.57 eV is what Fig. 4B implies; the upper bound waits for a
-  # Cu(111) value. tip_wf_offset_ev: see initial.kpfm above. nacl_coverage: a preparation parameter
-  # (assumption).
-  kpfm: {tip_wf_offset_ev: [-0.8, 0.0], dphi_nacl_ev: [0.57, 1.0], nacl_coverage: [0.15, 0.35]}
+  # dphi_nacl_ev [0.85, 1.05] around 0.95 eV: Bennewitz et al., Surf. Interface Anal. 27, 462 (1999),
+  # pp. 463-464 and Fig. 1, compensated NaCl/Cu(111) at about 1 V below bare Cu (read 0.93 +- 0.1 V)
+  # with the same constant-height delta-f(V) vertex, on islands larger than 1 um, so with little
+  # averaging. Gross 2009 Fig. 4B (566 mV at 5.9 A) is that contrast averaged down, not a bound on it.
+  # tip_wf_offset_ev: see initial.kpfm above. nacl_coverage: a preparation parameter (assumption).
+  kpfm: {tip_wf_offset_ev: [-0.8, 0.0], dphi_nacl_ev: [0.85, 1.05], nacl_coverage: [0.15, 0.35]}
   # f0 must contain Gross's 23 kHz, Q his 5e4; k as in P5.
   qplus: {f0_hz: [22000.0, 32000.0], k_n_per_m: [1600.0, 2000.0], q: [20000.0, 60000.0]}
   force: {hamaker_zj: [100.0, 400.0], z0_nm: [0.20, 0.40]}

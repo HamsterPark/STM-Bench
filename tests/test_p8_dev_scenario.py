@@ -45,7 +45,7 @@ def test_the_calibrated_constants_are_in_the_scenario(tmp_path):
     sc = Scenario.load(SCENARIO_DIR / "dev" / f"{NAME}.yaml")
     assert sc.initial["force"]["sigma_df_hz"] == 0.079 and "sigma_df_hz" not in sc.hidden["force"]
     assert sc.initial["kpfm"]["bg_c2_f_per_m2"] == 0.02 and sc.initial["kpfm"]["tip_wf_range_ev"] == [-0.8, 0.0]
-    assert sc.hidden["kpfm"]["tip_wf_offset_ev"] == [-0.8, 0.0] and sc.hidden["kpfm"]["dphi_nacl_ev"] == [0.57, 1.0]
+    assert sc.hidden["kpfm"]["tip_wf_offset_ev"] == [-0.8, 0.0] and sc.hidden["kpfm"]["dphi_nacl_ev"] == [0.85, 1.05]
     assert sc.hidden["qplus"]["f0_hz"] == [22000.0, 32000.0] and sc.hidden["qplus"]["q"] == [20000.0, 60000.0]
     for seed in range(1):
         w = sc.build_world(seed, tmp_path / f"s{seed}", virtual_clock=True)
