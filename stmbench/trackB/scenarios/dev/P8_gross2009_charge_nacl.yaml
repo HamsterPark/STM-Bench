@@ -34,30 +34,49 @@ initial:
   # A = 0.6 A = 60 pm. Scaled to the reference (50 pm, 5 ms; sigma ~ 1/A, ~ 1/sqrt(t)):
   # 0.027 * (60/50) * sqrt(29.7/5) = 0.079 Hz. At the paper's sweep speed this fixes a vertex to +-1-2 mV.
   force: {D_e_mev: 100.0, a_per_nm: 12.0, z_e_nm: 0.30, bg_frac: 0.1, sigma_df_hz: 0.079}
-  # (milestone 2 replaced the constant-curvature background by a mesoscopic tip body of radius
-  # body_radius_nm set back by the hidden tip_protrusion_nm)
+  # body_radius_nm 500: a mesoscopic tip body set back by the hidden tip_protrusion_nm behind the apex
+  # (it replaced milestone 1's constant-curvature background). Modelling assumption: the mesoscopic end
+  # of a cut wire, FIXED BY GROSS 2009 FIG. 4B (M2 calibration scan, 56 settings: R_b 150 nm gives a
+  # T1 rms of >= 115 mV, 500 nm 10-15 mV; 1000 and 2000 nm fit no better, 10-30 mV). A fit, not
+  # independently validated.
   # tip_wf_range_ev [-0.8, 0.0] is a modelling assumption: V* = -wf_offset starts between 0 and
   # +0.8 V. Anchors (CALIBRATION 8.6): Gross 2009's Au-terminated tip has V* ~ +0.30 V on Cu(111)
   # (Fig. 4B), i.e. wf_offset ~ -0.30 eV; Gross 2014's Au tip on NaCl sits ~ +0.2 V, ~0.47 V above
   # the 2009 tip, which folded back to Cu(111) is ~ +0.7-0.8 V.
-  kpfm: {cone_half_angle_deg: 15.0, cone_length_um: 10.0, body_radius_nm: 150.0,
+  kpfm: {cone_half_angle_deg: 15.0, cone_length_um: 10.0, body_radius_nm: 500.0,
          pll_bandwidth_hz: 10.0, tip_wf_range_ev: [-0.8, 0.0], wf_local_max_ev: 0.02}
 hidden:
   # dphi_nacl_ev [0.85, 1.05] around 0.95 eV: Bennewitz et al., Surf. Interface Anal. 27, 462 (1999),
   # pp. 463-464 and Fig. 1, compensated NaCl/Cu(111) at about 1 V below bare Cu (read 0.93 +- 0.1 V)
   # with the same constant-height delta-f(V) vertex, on islands larger than 1 um, so with little
   # averaging. Gross 2009 Fig. 4B (566 mV at 5.9 A) is that contrast averaged down, not a bound on it.
-  # tip_wf_offset_ev: see initial.kpfm above. nacl_coverage: a preparation parameter (assumption).
-  # tip_protrusion_nm = h_p: a blunt end fits Gross 2009 Fig. 3's curvature at ~3-4 nm, a sharp one
-  # Fig. 4B at ~6.7 nm (a2's formula pre-check, R 4 nm, body 150 nm, cone 15 deg / 10 um, z0 0.4 nm).
-  kpfm: {tip_protrusion_nm: {range: [3.0, 7.0], log: true}, tip_wf_offset_ev: [-0.8, 0.0], dphi_nacl_ev: [0.85, 1.05], nacl_coverage: [0.15, 0.35]}
+  # tip_wf_offset_ev: see initial.kpfm above.
+  # tip_protrusion_nm = h_p, [7, 12] nm: fit to Gross 2009 Figs. 3 and 4B (M2 calibration scan, 56
+  # settings; R 4 nm, R_b 500 nm, cone 15 deg / 10 um, A 60 pm, f0 23 kHz, dphi 0.95 eV; not independently
+  # validated). The blunt end that gives Fig. 3's curvature of 1.95 Hz/V^2 at 5.8 A on NaCl needs h_p = 6.7-7.9 nm
+  # (z0 0.4 / 0.3 nm); the sharp end that fits Fig. 4B's seven differences (566 ... 184 mV) needs 9.4-12.3 nm
+  # with a residual rms of 10-15 mV (11.4 mV at h_p 11.3 nm, z0 0.4 nm, coverage 0.10). The ratio
+  # sharp/blunt is ~1.6. h_p scales with R_b (~0.022 R_b), so it is not a free number.
+  # nacl_coverage, [0.05, 0.12]: set by the flatness of V* on Cu in Fig. 4B (V* stays within ~10 mV of its
+  # 5.9 A value up to 15.5 A, ~35 mV at 22.4 A): the tip body, which sees islands over a ~100 nm
+  # kernel, must find little film around a Cu point. The scan gives drops of 11-13 / 14-17 mV (15.5 / 22.5 A)
+  # at 0.05-0.10 and 30 / 38 mV at 0.15; 0.25 gives 67 / 88 mV and a worse Fig. 4B fit (rms 22). The former range
+  # [0.15, 0.35] had no source. KNOWN LIMIT: at 22.4 A the model's V* drop on Cu is 14-17 mV, the paper's
+  # 35 mV: ~20 mV short, within the paper's +-15 meV per-point error (not independently checked); the model
+  # falls smoothly from 5.9 A, the paper stays flat to ~15 A and then drops. T1 (Fig. 4B differences) and
+  # T2 (this flatness) cannot both be met by any setting scanned; this one favours T1.
+  kpfm: {tip_protrusion_nm: {range: [7.0, 12.0], log: true}, tip_wf_offset_ev: [-0.8, 0.0], dphi_nacl_ev: [0.85, 1.05], nacl_coverage: [0.05, 0.12]}
   # f0 must contain Gross's 23 kHz, Q his 5e4; k as in P5.
   qplus: {f0_hz: [22000.0, 32000.0], k_n_per_m: [1600.0, 2000.0], q: [20000.0, 60000.0]}
-  # hamaker_zj [40, 100]: Gross 2009 Fig. 4C has delta-f* = -0.61 Hz on Cu at 5.9 A for the sharp tip. With
-  # R 4 nm, h_p 6.7 nm, z0 0.4 nm, A 60 pm, f0 23 kHz, k 1800 N/m the model gives delta-f* = -0.66 Hz at
-  # A_H = 60 zJ (-0.47 at 40, -1.04 at 100); at z0 0.3 nm -0.61 Hz needs 40 zJ. So the range holds the
-  # figure for every z0 in [0.2, 0.4] (a metal-metal Hamaker constant of 200 zJ would give -2 Hz).
-  force: {hamaker_zj: [40.0, 100.0], z0_nm: [0.20, 0.40]}
+  # hamaker_zj [35, 60] and z0_nm [0.3, 0.4]: fit to the Fig. 4C anchors of the sharp tip (delta-f* at
+  # A 20 pm: Cu 5.9 A -0.61 Hz; NaCl 5.9 A -0.82 Hz, 22.5 A -0.08 Hz) in the M2 calibration scan (R_b 500 nm;
+  # not independently validated). A_H and z0 are coupled: least squares over the three anchors gives
+  # A_H = 39 zJ at z0 = 0.3 nm and 56 zJ at 0.4 nm, with delta-f* -0.60...-0.65 (Cu 5.9 A), -0.72...-0.83
+  # (NaCl 5.9 A), -0.10...-0.15 Hz (NaCl 22.5 A). The NaCl 5.9 A anchor alone wants 70-90 zJ at z0 0.4 nm,
+  # which the Cu anchor does not allow (the NaCl/Cu ratio of delta-f* is 0.9-1.3 here, 1.34 in the paper).
+  # The former z0 [0.20, 0.40] was not scanned below 0.3 nm. A 200 zJ metal-metal Hamaker constant would
+  # give about -2 Hz.
+  force: {hamaker_zj: [35.0, 60.0], z0_nm: [0.30, 0.40]}
   tip:
     condition: {choice: [good, blunt, double, unstable, dirty], weights: [0.2, 0.25, 0.25, 0.15, 0.15]}
     condition_scale: [0.0, 1.0]
