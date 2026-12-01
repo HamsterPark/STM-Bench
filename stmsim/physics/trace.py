@@ -264,6 +264,13 @@ class _PathSurface:
             base = ndimage.gaussian_filter1d(base, self._sigma_samples, mode="nearest")
         return base + self._atoms.bumps(x, y, self._cov)
 
+    def island_height(self, x: np.ndarray, y: np.ndarray, bias_v: float) -> np.ndarray:
+        """NaCl islands along the path, blurred along it as the rest of the smooth surface is."""
+        h = self._surface.island_height(np.asarray(x, float), np.asarray(y, float), bias_v)
+        if self._sigma_samples > 0.3 and h.size > 1:
+            h = ndimage.gaussian_filter1d(h, self._sigma_samples, mode="nearest")
+        return h
+
     def atomic_height(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         return self._surface.atomic_height(x, y)
 

@@ -104,6 +104,7 @@ class Site:
     # lazily built, each from its own RNG stream so Site.rng stays untouched
     hb_layout: object | None = field(default=None, repr=False)      # herringbone domains
     adatoms: object | None = field(default=None, repr=False)        # AdatomRegistry
+    nacl_layout: object | None = field(default=None, repr=False)    # NaClLayout (a scenario with NaCl islands)
 
     def __post_init__(self):
         self.rng = np.random.default_rng(self.seed)
@@ -158,6 +159,9 @@ class Surface:
         # the scanner's tilt correction, owned by World.set_piezo_tilt. Subtracted from the
         # terrace plane so everything downstream sees the residual tilt only.
         self.tilt_comp: tuple[float, float] = (0.0, 0.0)
+        # NaCl islands (stmsim.physics.nacl): None unless the scenario has an initial.surface.nacl block,
+        # in which case ``(NaClParams, coverage)``. No height, image or force reads anything of it while None
+        self.nacl: tuple | None = None
 
     # ── sites ──
     @property
@@ -321,6 +325,26 @@ class Surface:
         y = np.asarray(y, float)
         return (self.terrace_height(x, y) + self.herringbone_height(x, y)
                 + self.feature_height(x, y) + self.adatom_height(x, y))
+
+    def configure_nacl(self, params, coverage: float) -> None:
+        """Give the sample NaCl islands covering ``coverage`` of every site (each site its own map)."""
+        self.nacl = (params, float(coverage))
+
+    def nacl_layout(self, site: Site | None = None):
+        """The island map of a site, built on first use from the site's own stream."""
+        from .nacl import NaClLayout
+        s = site or self.site
+        if s.nacl_layout is None:
+            s.nacl_layout = NaClLayout(s.seed, self.nacl[0], self.nacl[1], self.site_extent_m)
+        return s.nacl_layout
+
+    def island_chi(self, x: np.ndarray, y: np.ndarray, site: Site | None = None) -> np.ndarray:
+        """The islands' smooth indicator (0 metal, 1 film) at sample-frame points; call only with islands."""
+        return self.nacl_layout(site).chi(x, y)
+
+    def island_height(self, x: np.ndarray, y: np.ndarray, bias_v: float, site: Site | None = None) -> np.ndarray:
+        """The films' apparent height at this bias, ``h_app(V) χ`` (m); call only with islands."""
+        return self.nacl[0].h_app_m(bias_v) * self.island_chi(x, y, site)
 
     def adatom_height(self, x: np.ndarray, y: np.ndarray, site: Site | None = None) -> np.ndarray:
         """Registered adatoms as apparent-height bumps (zero cost when there are none)."""

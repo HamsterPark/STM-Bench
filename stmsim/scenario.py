@@ -341,6 +341,7 @@ class Scenario:
             w.drift_v_m_per_s = v
         self._configure_adatoms(w, drawn, ini, seed)
         self._configure_force(w, drawn, ini)
+        self._configure_nacl(w, drawn, ini)
         self._configure_kpfm(w, drawn, ini, physics)
         # a claim judged on a series of drags (P7) needs the judge's record of every traced move;
         # it only reads the instrument, so a world without such a claim is the one it always was
@@ -431,6 +432,20 @@ class Scenario:
             # one geometry: the force law's atom is as tall as the bump the gap is measured from
             force = replace(force, bump_m=reg.params.height_m)
         world.force = force
+
+    @staticmethod
+    def _configure_nacl(world: World, drawn: dict, ini: dict) -> None:
+        """NaCl islands, when ``initial.surface.nacl`` is there. They are a property of the sample, so
+        the electrostatics switch does not govern them; their coverage is the hidden
+        ``kpfm.nacl_coverage`` (or an explicit ``coverage`` in the block)."""
+        cfg = (ini.get("surface") or {}).get("nacl")
+        if not cfg:
+            return
+        from .physics.nacl import NaClParams
+        cov = cfg.get("coverage", drawn.get("kpfm", {}).get("nacl_coverage"))
+        if cov is None:
+            raise ValueError("initial.surface.nacl needs a coverage: hidden kpfm.nacl_coverage or nacl.coverage")
+        world.surface.configure_nacl(NaClParams.from_yaml(dict(cfg)), float(cov))
 
     @staticmethod
     def _configure_kpfm(world: World, drawn: dict, ini: dict, physics: PhysicsSwitches) -> None:
