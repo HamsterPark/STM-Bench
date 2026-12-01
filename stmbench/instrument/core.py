@@ -385,6 +385,9 @@ class Instrument:
                  max_actions: int = MAX_ACTIONS):
         if not isinstance(scenario, Scenario):
             p = Path(scenario)
+            if not p.exists() and not (SCENARIO_DIR / f"{scenario}.yaml").exists():
+                # a development scenario (not part of the benchmark) lives one folder down
+                p = SCENARIO_DIR / "dev" / f"{scenario}.yaml"
             scenario = Scenario.load(p if p.exists() else SCENARIO_DIR / f"{scenario}.yaml")
         kind = (scenario.success or {}).get("kind", "claims_verified")
         if kind not in JUDGED_KINDS:
