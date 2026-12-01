@@ -88,6 +88,10 @@ HIDDEN_SCHEMA: dict[str, frozenset[str]] = {
     "qplus": frozenset({"f0_hz", "k_n_per_m", "q"}),
     "force": frozenset({"D_e_mev", "a_per_nm", "z_e_nm", "hamaker_zj", "z0_nm", "bg_frac",
                         "sigma_df_hz"}),
+    # electrostatics: the tip's work function relative to bare metal, and (milestone 2) the NaCl
+    # work-function drop and island coverage. Alphabetically between "initial" and "qplus"
+    # tip_protrusion_nm is the tip's sharpness h_p (how far the mesoscopic body sits behind the apex)
+    "kpfm": frozenset({"tip_wf_offset_ev", "dphi_nacl_ev", "nacl_coverage", "tip_protrusion_nm"}),
 }
 
 HIDDEN_STREAM = 0x51D3          # keeps the hidden draws off the world / tip / noise / site streams
@@ -196,7 +200,8 @@ class Scenario:
         if not self.id or not self.family:
             raise ValueError(f"scenario {self.path or self.id!r}: id and family are required")
         resolve_hidden(self.hidden, 0, self.id)          # raises on an unknown hidden key
-        self.physics_switches()                           # raises on an unknown physics switch
+        sw = self.physics_switches()                      # raises on an unknown physics switch
+        self._check_kpfm_blocks(sw)
         if self.paper is not None:
             if self.success.get("kind") != "claims_verified":
                 raise ValueError(f"{self.id}: a paper scenario needs success.kind == 'claims_verified'")
@@ -241,6 +246,16 @@ class Scenario:
             return PhysicsSwitches.from_config((self.initial or {}).get("physics"))
         except ValueError as exc:
             raise ValueError(f"{self.id}: {exc}") from None
+
+    def _check_kpfm_blocks(self, sw: PhysicsSwitches) -> None:
+        """The ``electrostatics`` switch and the ``kpfm`` blocks go together: one without the
+        other would build a world that silently lacks the mechanism, or carries dead parameters."""
+        has_init = bool((self.initial or {}).get("kpfm"))
+        has_hidden = "kpfm" in (self.hidden or {})
+        if sw.electrostatics and not has_init:
+            raise ValueError(f"{self.id}: physics.electrostatics is on but initial.kpfm is missing")
+        if not sw.electrostatics and (has_init or has_hidden):
+            raise ValueError(f"{self.id}: a kpfm block needs physics.electrostatics: true")
 
     def build_world(self, seed: int, session_dir: str | Path, *, virtual_clock: bool = False) -> World:
         """The world this scenario describes, for ``seed``.
@@ -326,6 +341,8 @@ class Scenario:
             w.drift_v_m_per_s = v
         self._configure_adatoms(w, drawn, ini, seed)
         self._configure_force(w, drawn, ini)
+        self._configure_nacl(w, drawn, ini)
+        self._configure_kpfm(w, drawn, ini, physics)
         # a claim judged on a series of drags (P7) needs the judge's record of every traced move;
         # it only reads the instrument, so a world without such a claim is the one it always was
         w.record_drags = any(str((c.get("evidence") or {}).get("kind")) == "drag_series" for c in self.claims)
@@ -415,6 +432,37 @@ class Scenario:
             # one geometry: the force law's atom is as tall as the bump the gap is measured from
             force = replace(force, bump_m=reg.params.height_m)
         world.force = force
+
+    @staticmethod
+    def _configure_nacl(world: World, drawn: dict, ini: dict) -> None:
+        """NaCl islands, when ``initial.surface.nacl`` is there. They are a property of the sample, so
+        the electrostatics switch does not govern them; their coverage is the hidden
+        ``kpfm.nacl_coverage`` (or an explicit ``coverage`` in the block)."""
+        cfg = (ini.get("surface") or {}).get("nacl")
+        if not cfg:
+            return
+        from .physics.nacl import NaClParams
+        cov = cfg.get("coverage", drawn.get("kpfm", {}).get("nacl_coverage"))
+        if cov is None:
+            raise ValueError("initial.surface.nacl needs a coverage: hidden kpfm.nacl_coverage or nacl.coverage")
+        world.surface.configure_nacl(NaClParams.from_yaml(dict(cfg)), float(cov))
+
+    @staticmethod
+    def _configure_kpfm(world: World, drawn: dict, ini: dict, physics: PhysicsSwitches) -> None:
+        cfg_ini = ini.get("kpfm")
+        cfg_hid = drawn.get("kpfm")
+        if not physics.electrostatics:
+            if cfg_ini or cfg_hid:
+                raise ValueError("a kpfm block needs physics.electrostatics: true")
+            return
+        if not cfg_ini:
+            raise ValueError("physics.electrostatics is on but initial.kpfm is missing")
+        if world.pll is None:
+            raise ValueError("physics.electrostatics needs a rig with the PLL (a qPlus sensor)")
+        if world.force is None:
+            raise ValueError("physics.electrostatics needs an initial.force block (its z0 sets the capacitor plane)")
+        from .physics.electrostatics import KpfmParams
+        world.attach_kpfm(KpfmParams.from_yaml({**dict(cfg_ini), **(cfg_hid or {})}))
 
     def scheduler(self, world: World, server=None) -> FaultScheduler:
         return FaultScheduler(world, [Fault.from_dict(f) for f in self.faults], server=server)

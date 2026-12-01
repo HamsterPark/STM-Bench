@@ -123,6 +123,8 @@ class TruthView:
         """Apparent height (m) a perfect apex would image at sample points ``X, Y`` (m)."""
         s = self.surface
         z = s.height_smooth(X, Y)
+        if s.nacl is not None:
+            z = z + s.island_height(X, Y, 0.0 if bias_v is None else bias_v)
         a_nm = float(s.material.nn_m) * 1e9
         # the lattice only where a pixel grid resolves it cleanly (≥ 5 px per atom spacing);
         # coarser, it comes out as a moiré that reads as noise

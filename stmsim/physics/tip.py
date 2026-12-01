@@ -102,6 +102,16 @@ class Tip:
     #: the generator of the anisotropy a crash, a pulse or a deep poke leaves (``tip_anisotropy``);
     #: None = anisotropy is off: ``axis_ratio`` and ``angle`` stay as they are and are never drawn
     aniso_rng: np.random.Generator | None = field(default=None, repr=False)
+    #: the tip's work function minus the bare sample's (eV): what puts the Kelvin parabola's vertex
+    #: at V* = -wf_offset_ev. Only meaningful with ``electrostatics`` on; otherwise it stays 0
+    wf_offset_ev: float = 0.0
+    #: the generator of the work function's jumps (``electrostatics``); None = it never changes
+    #: and never reaches the snapshot
+    wf_rng: np.random.Generator | None = field(default=None, repr=False)
+    #: the jump model: ``range_ev`` (lo, hi) of a new tip's offset, ``local_max_ev`` of a local
+    #: rearrangement, ``pickup_vstar_shift_v`` (species -> shift of V* when an atom is picked up)
+    wf_jumps: dict | None = field(default=None, repr=False)
+    _wf_backup: float | None = field(default=None, repr=False)
 
     # ── derived ──
     @property
@@ -229,6 +239,8 @@ class Tip:
         transfer = self.atomic_transfer(surface.material.first_order_period_m)
         if len(apexes) == 1 and apexes[0].dx == 0 and apexes[0].dy == 0:
             smooth = surface.height_smooth(x, y) + apexes[0].dz + self.length_m
+            if getattr(surface, "nacl", None) is not None:
+                smooth = smooth + surface.island_height(x, y, bias_v)
             atomic = surface.atomic_height(x, y) * transfer if transfer > 1e-4 else np.zeros_like(smooth)
             elec = self._electronic(surface, x, y, kappa_m, bias_v)
             if elec is not None:
@@ -236,7 +248,10 @@ class Tip:
             return smooth, atomic
         hs = []
         for a in apexes:
-            hs.append(surface.height_smooth(x + a.dx, y + a.dy) + a.dz)
+            h_a = surface.height_smooth(x + a.dx, y + a.dy) + a.dz
+            if getattr(surface, "nacl", None) is not None:
+                h_a = h_a + surface.island_height(x + a.dx, y + a.dy, bias_v)
+            hs.append(h_a)
         hs = np.stack(hs)
         hmax = hs.max(axis=0)
         wsum = sum(a.w for a in apexes) or 1.0
@@ -363,7 +378,39 @@ class Tip:
         # every caller logs after the change, so the snapshot is the tip the event left
         # behind — what a replay shows; the detail alone does not say it (a spontaneous
         # change records only its Z jump)
+        if self.wf_rng is not None:
+            self._wf_after_event(kind, detail)
         self.events.append(TipEvent(sim_s, kind, detail, self.snapshot()))
+
+    # ── work function (``electrostatics``) ────────────────────────────────────
+    # ASSUMED, not measured (docs: FEASIBILITY §2.3): different tips differ by "a few hundred mV"
+    # in contact potential. Gross et al. 2014 (Fig. 2 caption; NaCl(2 ML)/Cu(111)) chose imaging
+    # biases of 0, +200, -200 and 0 mV for Cu, Au, Cl and Xe terminated tips, roughly to compensate
+    # the local contact potential difference of each. So a tip that is replaced as a whole gets a fresh offset from the scenario's
+    # range; a local rearrangement of the same apex moves it by at most ``local_max_ev``; a picked-up
+    # atom moves V* by a species-dependent amount that the drop undoes.
+    WF_REPLACED_BY = {"pulse": ("reshaped_better", "reshaped_multi", "reshaped_blunt", "destroyed"),
+                      "poke": ("ring_up", "cluster", "pit")}
+
+    def _wf_after_event(self, kind: str, detail: dict) -> None:
+        r = self.wf_rng
+        j = self.wf_jumps or {}
+        if kind == "crash" or detail.get("outcome") in self.WF_REPLACED_BY.get(kind, ()):
+            lo, hi = j["range_ev"]
+            self.wf_offset_ev = float(r.uniform(lo, hi))
+            self._wf_backup = None                 # the atom (if any) went with the old apex
+        elif kind == "pick_up":
+            self._wf_backup = self.wf_offset_ev
+            # V* = -wf_offset: a V* shift of +s needs the work function to fall by s
+            shift = float((j.get("pickup_vstar_shift_v") or {}).get(detail.get("species"), 0.0))
+            self.wf_offset_ev = self.wf_offset_ev - shift
+        elif kind == "drop":
+            if self._wf_backup is not None:
+                self.wf_offset_ev = self._wf_backup
+                self._wf_backup = None
+        else:
+            m = float(j.get("local_max_ev", 0.0))
+            self.wf_offset_ev = self.wf_offset_ev + float(r.uniform(-m, m))
 
     def snapshot(self) -> dict:
         snap = {
@@ -384,6 +431,9 @@ class Tip:
             # the direction of the long axis only means something when anisotropy is on: a ledger
             # of any other scenario keeps the snapshot it always had
             snap["angle_deg"] = math.degrees(self.angle)
+        if self.wf_rng is not None:
+            # a ledger of any scenario without electrostatics keeps the snapshot it always had
+            snap["wf_offset_ev"] = self.wf_offset_ev
         return snap
 
     # ── anisotropy: what makes the tip's blur elliptical (``tip_anisotropy``) ──
