@@ -130,6 +130,8 @@ def test_a_sweep_pressed_into_the_surface_is_a_contact_and_pokes_the_tip(tmp_pat
 def test_a_retrace_moves_no_draw_of_the_next_sweep(tmp_path, monkeypatch):
     """The retrace has its own generator: two worlds of one seed, one with the retrace's draws removed,
     take the same second sweep. Builds two worlds, so it is run on the cluster."""
+    for sub in ("a", "b"):                               # each world writes its scenario file in its own folder
+        (tmp_path / sub).mkdir()
     a = ready(tmp_path / "a", seed=2)
     b = ready(tmp_path / "b", seed=2)
 
