@@ -185,3 +185,24 @@ def test_forward_and_backward_averaging_cancels_the_lag_to_below_a_millivolt():
     shift_b = _vertex(v, bwd) - 0.1
     assert shift_f > 0.003 and shift_b < -0.003                 # each sweep alone is off by several mV (4.4 mV here)
     assert abs(_vertex(v, 0.5 * (fwd + bwd)) - 0.1) < 1e-3
+
+
+def test_d1_over_d0_is_vstar_to_rounding_for_a_uniform_contact_potential():
+    m = _model()
+    r = df_parabola(m, -0.123456, np.array([0.3e-9]), 50e-12, F0, K)
+    assert float(r["d1"][0] / r["d0"][0]) == pytest.approx(-0.123456, rel=1e-12)
+
+
+def test_expected_kelvin_gives_the_vertex_the_vertex_shift_and_the_curvature():
+    from stmsim.physics.electrostatics import expected_kelvin
+    m = _model()
+    base = ForceLaw(ForceParams(), radius_m=2e-9, w_lat=0.0)
+    z, amp = np.array([0.3e-9]), 50e-12
+    vs, dfs, curv = expected_kelvin(m, -0.17, base.F, z, amp, F0, K)
+    assert vs == pytest.approx(-0.17, rel=1e-12)
+    # the total at the vertex, and the curvature, from Delta f itself
+    law = lambda v: float(delta_f(ElectrostaticLaw(base, m, v, -0.17).F, z, amp, F0, K)[0])
+    assert dfs == pytest.approx(law(vs), rel=1e-9)
+    h = 0.05
+    assert curv == pytest.approx((law(vs + h) + law(vs - h) - 2 * law(vs)) / (2 * h * h), rel=1e-6)
+    assert curv < 0

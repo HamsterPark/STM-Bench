@@ -1682,6 +1682,11 @@ class World:
             self.sts_records.append({k: v for k, v in self.sts_last.items()
                                      if k not in ("v", "i", "didv")} |
                                     {"v": vs, "i": i, "didv": didv})
+            truth_model = {}
+            if osc:
+                # what the parabola is, without noise or lag: what the judge compares a report to
+                vm, dm, cm = self.expected_kelvin_now(gap, amp_free)
+                truth_model = {"vstar_model_v": vm, "dfstar_model_hz": dm, "curv_model_hz_v2": cm}
             self._event("sts", n=n, v0=v_start, v1=v_end, z_off_m=z_offset_m, jump=jump,
                         phi_ev=self.phi_junction(), idx=self.sts_counter,
                         x_m=self.tip_x, y_m=self.tip_y, sx_m=sx, sy_m=sy,
@@ -1697,8 +1702,16 @@ class World:
                         oscillating=bool(osc), amplitude_m=float(amp_free), backward=bool(backward),
                         settle_s=float(settle_s), integ_s=float(integ_s),
                         pll_bw_hz=float(self.pll.phas_bw_hz) if self.pll is not None else 0.0,
-                        contact=bool(contact), gap_m=float(gap))
+                        contact=bool(contact), gap_m=float(gap), **truth_model)
             return self.sts_last
+
+    def expected_kelvin_now(self, gap_m: float, amplitude_m: float) -> tuple[float, float, float]:
+        """(V*, Δf*, curvature) of the parabola the tip would measure at this mean gap and amplitude,
+        without noise or lag (:func:`~stmsim.physics.electrostatics.expected_kelvin`). Truth: ledger only."""
+        from .electrostatics import expected_kelvin
+        law = self.force_law_here()
+        return expected_kelvin(law.model, law.vstar, law.base.F, max(gap_m - amplitude_m, 0.02e-9),
+                               amplitude_m, float(self.tip.qplus_f0_hz), float(self.tip.qplus_k_n_per_m))
 
     def _sts_df_sigma(self, amp_free: float, t_int: float) -> float:
         """Δf noise (Hz) of one bias-sweep point: ``sigma_df_hz`` is the noise at the reference

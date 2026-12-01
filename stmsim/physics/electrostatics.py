@@ -241,6 +241,21 @@ def df_parabola(model: ElectrostaticModel, vstar: VStar | Sequence[VStar], z_clo
     return {"d0": d0, "d1": d1, "d2": d2, "vertex": d1 / d0}
 
 
+def expected_kelvin(model: ElectrostaticModel, vstar, base_force, z_close, amplitude_m: float,
+                    f0_hz: float, k_n_per_m: float) -> tuple[float, float, float]:
+    """The truth a Kelvin parabola is judged against: ``(v_star_v, df_star_hz, curv_hz_v2)`` at one
+    closest approach, with no noise and no PLL lag.
+
+    From Δf(V) = Δf_base + D0 V² − 2 D1 V + D2: the vertex V* = D1/D0, the frequency shift at the
+    vertex Δf* = Δf_base + D2 − D1²/D0, and the curvature D0 (Hz/V²). ``base_force`` is the force
+    law without the electrostatic term (a callable F(z), or None)."""
+    z = np.atleast_1d(np.asarray(z_close, float))
+    par = df_parabola(model, vstar, z, amplitude_m, f0_hz, k_n_per_m)
+    d0, d1, d2 = (float(par[k][0]) for k in ("d0", "d1", "d2"))
+    base = float(delta_f(base_force, z, amplitude_m, f0_hz, k_n_per_m)[0]) if base_force is not None else 0.0
+    return d1 / d0, base + d2 - d1 * d1 / d0, d0
+
+
 # ── the PLL's lag ───────────────────────────────────────────────────────────────────────────────
 def pll_lag(x, settle_s: float, integ_s: float, tau_s: float, y0: float):
     """What a first-order low-pass (time constant ``tau_s``) reads when the true value steps to

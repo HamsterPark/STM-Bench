@@ -70,7 +70,7 @@ def test_the_sts_event_keeps_its_old_fields_in_order_and_adds_the_new_ones_after
            "lockin_amp_v"]
     new = ["feedback_on", "z_n_m", "duration_s", "oscillating", "amplitude_m", "backward", "settle_s", "integ_s",
            "pll_bw_hz", "contact", "gap_m"]
-    assert list(ev) == old + new
+    assert list(ev) == old + new + ["vstar_model_v", "dfstar_model_hz", "curv_model_hz_v2"]
     assert ev["duration_s"] == pytest.approx(0.3 + 40 * 0.015 * 2 + 0.1)
     assert ev["oscillating"] and ev["pll_bw_hz"] == 10.0 and ev["amplitude_m"] == pytest.approx(50e-12)
     assert ev["gap_m"] == pytest.approx(w.sts_last["gap_m"]) and ev["contact"] is False
@@ -162,9 +162,25 @@ def test_nothing_true_reaches_what_the_agent_sees(tmp_path):
     assert keys[-1] == "t_s" and keys[keys.index("didv") + 1] == "df"
     text = Path(inst.world.dats_saved[-1]).read_text(encoding="ascii").lower()
     blob = " ".join([text, " ".join(keys), " ".join(reply), str(reply), str(inst.info())]).lower()
-    for word in ("gap", "wf_", "work function", "workfunction", "dphi", "coverage", "v_star", "vstar", "nacl", "kpfm"):
+    for word in ("gap", "wf_", "work function", "workfunction", "dphi", "coverage", "v_star", "vstar", "dfstar", "curv_model", "nacl", "kpfm"):
         assert word not in blob, word
     assert inst.info()["qplus"]["pll_bandwidth_hz"] == 10.0
     assert "oc m1 freq. shift [bwd] (hz)" in text and "oc d1 amplitude (m)" in text
     # the ledger side does hold the truth
     assert any("gap_m" in e for e in inst.world.events if e["kind"] == "sts")
+
+
+def test_the_model_truth_in_the_event_matches_a_noiseless_unlagged_sweep_and_stays_out_of_sight(tmp_path):
+    w = ready(tmp_path, noiseless=True)
+    w.pll.phas_bw_hz = 1.0e9                              # tau -> 0: no lag
+    cur = w.sts_curve(-0.6, 0.6, 61, settle_s=0.005, integ_s=0.005, backward=False)
+    ev = w.events[-1]
+    assert list(ev)[-4] == "gap_m"
+    assert ev["vstar_model_v"] == pytest.approx(-w.tip.wf_offset_ev, rel=1e-9)
+    c = np.polyfit(cur["v"], cur["df"], 2)
+    assert 2 * c[0] / 2 == pytest.approx(ev["curv_model_hz_v2"], rel=1e-6)
+    assert np.polyval(c, -c[1] / (2 * c[0])) == pytest.approx(ev["dfstar_model_hz"], rel=1e-6, abs=1e-9)
+    assert -c[1] / (2 * c[0]) == pytest.approx(ev["vstar_model_v"], abs=1e-6)
+    w.pll.set_output(False, w.clock.wall())
+    w.sts_curve(-0.6, 0.6, 20, settle_s=0.005, integ_s=0.005)
+    assert "vstar_model_v" not in w.events[-1]            # no oscillation, no Δf, no model truth
